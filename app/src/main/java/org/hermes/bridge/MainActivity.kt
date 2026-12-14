@@ -35,7 +35,7 @@ class MainActivity : Activity() {
     private lateinit var nightModeButton: Button
     private lateinit var heartbeatButton: Button
     private lateinit var dumpDelaySpinner: Spinner
-    private var dumpStatus: TextView? = null
+    private lateinit var dumpStatus: TextView
     private val dumpStatusHandler = Handler(Looper.getMainLooper())
     private val dumpStatusTick = object : Runnable { override fun run() { renderDumpStatus() } }
     private lateinit var rootLayout: LinearLayout
@@ -128,8 +128,8 @@ class MainActivity : Activity() {
                     renderDumpStatus()
                     Toast.makeText(this@MainActivity, "Dump scheduled. Switch to ChatGPT before the countdown ends.", Toast.LENGTH_LONG).show()
                 } else {
-                    dumpStatus?.text = "CAPTURE_NOT_SCHEDULED: accessibility service unavailable or another dump is pending."
-                    Toast.makeText(this@MainActivity, dumpStatus?.text ?: "Dump not scheduled", Toast.LENGTH_LONG).show()
+                    dumpStatus.text = "CAPTURE_NOT_SCHEDULED: accessibility service unavailable or another dump is pending."
+                    Toast.makeText(this@MainActivity, dumpStatus.text, Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -391,7 +391,8 @@ class MainActivity : Activity() {
     }
 
     private fun renderDumpStatus() {
-        val view = dumpStatus ?: return
+        if (!::dumpStatus.isInitialized) return
+        val view = dumpStatus
         val prefs = getSharedPreferences(ChatGptAccessibilityService.PREFS_NAME, MODE_PRIVATE)
         val state = prefs.getString("full_tree_dump_status", "No full-tree dump requested yet.").orEmpty()
         val requestedAt = prefs.getLong("full_tree_dump_requested_at", 0L)
