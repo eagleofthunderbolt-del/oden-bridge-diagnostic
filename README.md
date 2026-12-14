@@ -32,6 +32,8 @@ These values describe the checked-in Gradle configuration. They do not imply tha
 - **Updater:** checks and stages app updates, validates update metadata, and uses Android's package-install flow where supported.
 - **Regression tests:** includes JVM tests for action-marker parsing, recovery decisions, and staged-update diagnostic formatting.
 
+For a full accessibility dump, open the target screen in ChatGPT, switch to Odin, tap **Dump everything with text**, and return to ChatGPT within five seconds. Odin captures only if the active root at capture time belongs to ChatGPT; it does not silently substitute another window. The completion toast reports the saved file path and clipboard result.
+
 The exact supported behavior is determined by the current source and the regression baseline, not by this summary. See [the regression baseline](docs/REGRESSION_BASELINE.md) for the incident history, invariants, and required checks.
 
 ## Safety and operational boundaries
