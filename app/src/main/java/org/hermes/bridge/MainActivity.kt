@@ -46,7 +46,7 @@ class MainActivity : Activity() {
         }
         status = TextView(this).apply { textSize = 16f; setPadding(0, 18, 0, 12) }
         val explain = TextView(this).apply {
-            text = "Odin monitors ChatGPT accessibility events but retains only explicit Odin action markers, exact context-handoff controls, and operational metadata needed for verification. Ordinary conversation text and full accessibility-node dumps are not stored. It accepts allowlisted DEVICE_TIME, DEVICE_STATUS, DIAGNOSTICS, and UPDATE_SELF actions, checks that the composer is empty, and returns results to this same conversation. While ChatGPT is generating, Odin waits before processing action markers, switching chats, or sending. Promotional Astra/Pro banners are ignored. For context continuation, Odin never clicks Continue in a new chat, never clears the composer, and never switches conversations automatically. You must choose the new chat yourself; Odin will only restore a saved continuation after it detects the new conversation and an empty composer. Optional heartbeat messages are OFF by default. You can enable or disable them with the Heartbeat button; when enabled, Odin sends one every ten minutes only while ChatGPT is foregrounded, idle, and its composer is empty. Android may delay delivery while the service or app is inactive. Missing or disabled Send controls are retried conservatively while the exact generated draft remains unchanged; uncertain sends are never blindly repeated. It does not run shell commands or access arbitrary files. Network access is limited to explicit update checks. Pause stops monitoring."
+            text = "Odin monitors ChatGPT accessibility events and automatically retains only explicit Odin action markers, exact context-handoff controls, and operational metadata needed for verification. Ordinary conversation text is not collected during routine monitoring. The explicit 'Dump everything with text' button captures every node from the active ChatGPT window, including text and descriptions without redaction, copies the dump, and saves it to Odin's app-specific files directory. It accepts allowlisted DEVICE_TIME, DEVICE_STATUS, DIAGNOSTICS, and UPDATE_SELF actions, checks that the composer is empty, and returns results to this same conversation. While ChatGPT is generating, Odin waits before processing action markers, switching chats, or sending. Promotional Astra/Pro banners are ignored. For context continuation, Odin never clicks Continue in a new chat, never clears the composer, and never switches conversations automatically. You must choose the new chat yourself; Odin will only restore a saved continuation after it detects the new conversation and an empty composer. Optional heartbeat messages are OFF by default. You can enable or disable them with the Heartbeat button; when enabled, Odin sends one every ten minutes only while ChatGPT is foregrounded, idle, and its composer is empty. Android may delay delivery while the service or app is inactive. Missing or disabled Send controls are retried conservatively while the exact generated draft remains unchanged; uncertain sends are never blindly repeated. It does not run shell commands or access arbitrary files. Network access is limited to explicit update checks. Pause stops monitoring."
             textSize = 14f
             setPadding(0, 0, 0, 12)
         }
@@ -98,6 +98,18 @@ class MainActivity : Activity() {
                 Toast.makeText(this@MainActivity,
                     if (enabled) "Heartbeat enabled" else "Heartbeat disabled",
                     Toast.LENGTH_SHORT).show()
+            }
+        }
+        val dumpEverything = Button(this).apply {
+            text = "Dump everything with text"
+            setOnClickListener {
+                val requested = ChatGptAccessibilityService.requestFullTreeDump()
+                Toast.makeText(
+                    this@MainActivity,
+                    if (requested) "Switch to ChatGPT now. Capturing its active window in 5 seconds."
+                    else "Accessibility service is not connected or a dump is already pending.",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
         val copy = Button(this).apply {
@@ -158,6 +170,9 @@ class MainActivity : Activity() {
         addButtonRow(monitoringButton, nightModeButton)
         addButtonRow(settings, updateButton)
         addButtonRow(heartbeatButton, refreshButton)
+        buttonGrid.addView(dumpEverything, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
         addButtonRow(copy, clear)
 
         val metaTitle = sectionTitle("Latest capture diagnostics")
