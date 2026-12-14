@@ -1521,6 +1521,12 @@ class ChatGptAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        if (fullTreeDumpRunnable != null) {
+            mainHandler.removeCallbacks(fullTreeDumpRunnable!!)
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                .putString("full_tree_dump_status", "CAPTURE_ABORTED_SERVICE_DESTROYED").apply()
+            fullTreeDumpRunnable = null
+        }
         pendingSendRunnable?.let(mainHandler::removeCallbacks)
         pendingVerificationRunnable?.let(mainHandler::removeCallbacks)
         heartbeatRunnable?.let(mainHandler::removeCallbacks)
@@ -1813,16 +1819,19 @@ class ChatGptAccessibilityService : AccessibilityService() {
         prefs.edit().putString("processed_action_ids", ids.takeLast(50).joinToString(",")).apply()
     }
 
-    private fun scheduleFullTreeDump(delayMs: Long): Boolean {
-        if (fullTreeDumpRunnable != null) return false
+    private fun scheduleFullTreeDump(delayMs: Long): String {
+        if (fullTreeDumpRunnable != null) return "CAPTURE_NOT_SCHEDULED_ALREADY_PENDING"
         val safeDelayMs = delayMs.coerceIn(5000L, 30000L)
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val requestedAt = System.currentTimeMillis()
+        val scheduledStatus = "CAPTURE_SCHEDULED delay_ms=$safeDelayMs"
         prefs.edit().putLong("full_tree_dump_requested_at", requestedAt)
-            .putLong("full_tree_dump_delay_ms", safeDelayMs).putString("full_tree_dump_status", "CAPTURE_PENDING").apply()
+            .putLong("full_tree_dump_delay_ms", safeDelayMs)
+            .putString("full_tree_dump_status", scheduledStatus).apply()
         lateinit var task: Runnable
         task = Runnable {
             if (fullTreeDumpRunnable === task) fullTreeDumpRunnable = null
+            prefs.edit().putString("full_tree_dump_status", "CAPTURE_EXECUTING").apply()
             val root = rootInActiveWindow
             if (root == null) {
                 val result = "CAPTURE_REFUSED_NO_ACTIVE_ROOT"
@@ -1882,8 +1891,13 @@ class ChatGptAccessibilityService : AccessibilityService() {
             Toast.makeText(this, result, Toast.LENGTH_LONG).show()
         }
         fullTreeDumpRunnable = task
-        mainHandler.postDelayed(task, safeDelayMs)
-        return true
+        if (!mainHandler.postDelayed(task, safeDelayMs)) {
+            fullTreeDumpRunnable = null
+            val refused = "CAPTURE_NOT_SCHEDULED_HANDLER_REJECTED"
+            prefs.edit().putString("full_tree_dump_status", refused).apply()
+            return refused
+        }
+        return scheduledStatus
     }
 
     /**
@@ -2098,7 +2112,8 @@ class ChatGptAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile private var connectedInstance: ChatGptAccessibilityService? = null
 
-        fun requestFullTreeDump(delayMs: Long): Boolean = connectedInstance?.scheduleFullTreeDump(delayMs) ?: false
+        fun requestFullTreeDump(delayMs: Long): String =
+            connectedInstance?.scheduleFullTreeDump(delayMs) ?: "CAPTURE_NOT_SCHEDULED_NO_SERVICE"
         private const val FULL_TREE_DUMP_MAX_NODES = 5000
         private const val FULL_TREE_DUMP_MAX_DEPTH = 60
         private const val FULL_TREE_DUMP_TEXT_LIMIT = 200
