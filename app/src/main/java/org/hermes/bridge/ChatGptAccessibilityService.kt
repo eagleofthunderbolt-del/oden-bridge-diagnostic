@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
@@ -19,6 +21,8 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Toast
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.ArrayDeque
 import java.util.Date
@@ -61,8 +65,10 @@ class ChatGptAccessibilityService : AccessibilityService() {
         }
     }
     private var contextHandoffRetryRunnable: Runnable? = null
+    private var fullTreeDumpRunnable: Runnable? = null
     override fun onServiceConnected() {
         super.onServiceConnected()
+        connectedInstance = this
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (!heartbeatSettingReceiverRegistered) {
             registerReceiver(heartbeatSettingReceiver, IntentFilter(ACTION_HEARTBEAT_SETTING_CHANGED))
@@ -1518,6 +1524,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         pendingSendRunnable?.let(mainHandler::removeCallbacks)
         pendingVerificationRunnable?.let(mainHandler::removeCallbacks)
         heartbeatRunnable?.let(mainHandler::removeCallbacks)
+        fullTreeDumpRunnable?.let(mainHandler::removeCallbacks)
         if (heartbeatSettingReceiverRegistered) {
             unregisterReceiver(heartbeatSettingReceiver)
             heartbeatSettingReceiverRegistered = false
@@ -1527,8 +1534,10 @@ class ChatGptAccessibilityService : AccessibilityService() {
         pendingVerificationRunnable = null
         scheduledPendingVerificationId = null
         heartbeatRunnable = null
+        fullTreeDumpRunnable = null
         contextHandoffRetryRunnable = null
         scheduledPendingSendId = null
+        if (connectedInstance === this) connectedInstance = null
         super.onDestroy()
     }
 
@@ -1804,6 +1813,174 @@ class ChatGptAccessibilityService : AccessibilityService() {
         prefs.edit().putString("processed_action_ids", ids.takeLast(50).joinToString(",")).apply()
     }
 
+    private fun scheduleFullTreeDump(delayMs: Long): Boolean {
+        if (fullTreeDumpRunnable != null) return false
+        val safeDelayMs = delayMs.coerceIn(5000L, 30000L)
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val requestedAt = System.currentTimeMillis()
+        prefs.edit().putLong("full_tree_dump_requested_at", requestedAt)
+            .putLong("full_tree_dump_delay_ms", safeDelayMs).putString("full_tree_dump_status", "CAPTURE_PENDING").apply()
+        lateinit var task: Runnable
+        task = Runnable {
+            if (fullTreeDumpRunnable === task) fullTreeDumpRunnable = null
+            val root = rootInActiveWindow
+            if (root == null) {
+                val result = "CAPTURE_REFUSED_NO_ACTIVE_ROOT"
+                prefs.edit().putString("full_tree_dump_status", result).apply()
+                Toast.makeText(this, result, Toast.LENGTH_LONG).show()
+                return@Runnable
+            }
+            val rootPackage = root.packageName?.toString().orEmpty()
+            if (rootPackage != CHATGPT_PACKAGE) {
+                root.recycle()
+                val result = "CAPTURE_REFUSED_WRONG_ROOT"
+                prefs.edit().putString("full_tree_dump_status", "$result package=$rootPackage").apply()
+                Toast.makeText(this, result, Toast.LENGTH_LONG).show()
+                return@Runnable
+            }
+
+            val capture = try {
+                buildFullAccessibilityTreeDump(root)
+            } catch (error: Exception) {
+                root.recycle()
+                val result = "CAPTURE_FAILED error=${error.javaClass.simpleName}"
+                prefs.edit().putString("full_tree_dump_status", result).apply()
+                Toast.makeText(this, result, Toast.LENGTH_LONG).show()
+                return@Runnable
+            }
+            val dump = capture.dump
+
+            var fileResult = "FILE_FAILED"
+            var savedPath = ""
+            try {
+                val directory = getExternalFilesDir(null)
+                    ?: throw IllegalStateException("App-specific external files directory unavailable")
+                if (!directory.exists() && !directory.mkdirs()) {
+                    throw IllegalStateException("Could not create app-specific files directory")
+                }
+                val timestamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+                val file = File(directory, "dump-$timestamp.txt")
+                file.writeText(dump, Charsets.UTF_8)
+                savedPath = file.absolutePath
+                fileResult = "FILE_SAVED"
+            } catch (error: Exception) {
+                fileResult = "FILE_FAILED: ${error.javaClass.simpleName}: ${error.message.orEmpty()}"
+            }
+
+            var clipboardResult = "CLIPBOARD_FAILED"
+            try {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Odin full accessibility tree", dump))
+                clipboardResult = "CLIPBOARD_COPIED"
+            } catch (error: Exception) {
+                clipboardResult = "CLIPBOARD_FAILED: ${error.javaClass.simpleName}"
+            }
+
+            val result = "CAPTURE_SUCCESS nodes=${capture.nodes} chars=${capture.textChars}"
+            val details = "$result | $fileResult | $clipboardResult" + if (savedPath.isNotEmpty()) " | file=$savedPath" else ""
+            prefs.edit().putString("full_tree_dump_status", details).apply()
+            Toast.makeText(this, result, Toast.LENGTH_LONG).show()
+        }
+        fullTreeDumpRunnable = task
+        mainHandler.postDelayed(task, safeDelayMs)
+        return true
+    }
+
+    /**
+     * Diagnostic-only full traversal. No node/package/visibility/text filtering is applied.
+     * The root is consumed and every visited AccessibilityNodeInfo is recycled.
+     */
+    private data class FullTreeDumpResult(val dump: String, val nodes: Int, val textChars: Int)
+
+    private fun buildFullAccessibilityTreeDump(root: AccessibilityNodeInfo): FullTreeDumpResult {
+        val output = StringBuilder()
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.add(root to 0)
+        var visited = 0
+        var depthTruncatedNodes = 0
+        var nodeReadErrors = 0
+        var textChars = 0
+        var nodeLimitReached = false
+
+        output.appendLine("ODIN FULL ACCESSIBILITY TREE DUMP")
+        output.appendLine("Captured: ${formatTimestamp(System.currentTimeMillis())}")
+        output.appendLine("Root package: ${root.packageName?.toString().orEmpty()}")
+        output.appendLine("Limits: max_nodes=$FULL_TREE_DUMP_MAX_NODES max_depth=$FULL_TREE_DUMP_MAX_DEPTH text_chars_per_node=$FULL_TREE_DUMP_TEXT_LIMIT")
+        output.appendLine()
+
+        while (queue.isNotEmpty() && visited < FULL_TREE_DUMP_MAX_NODES) {
+            val (node, depth) = queue.removeFirst()
+            visited++
+            try {
+                val nodeText = node.text?.toString().orEmpty()
+                val description = node.contentDescription?.toString().orEmpty()
+                textChars += nodeText.length
+                val bounds = Rect()
+                node.getBoundsInScreen(bounds)
+                val children = node.childCount
+
+                output.append("NODE #").append(visited)
+                    .append(" depth=").append(depth)
+                    .append(" class=").append(dumpField(node.className?.toString().orEmpty()))
+                    .append(" viewId=").append(dumpField(node.viewIdResourceName.orEmpty()))
+                    .append(" contentDescriptionLength=").append(description.length)
+                    .append(" contentDescriptionTruncated=").append(description.length > FULL_TREE_DUMP_TEXT_LIMIT)
+                    .append(" contentDescription=\"").append(dumpField(description.take(FULL_TREE_DUMP_TEXT_LIMIT))).append("\"")
+                    .append(" textLength=").append(nodeText.length)
+                    .append(" textTruncated=").append(nodeText.length > FULL_TREE_DUMP_TEXT_LIMIT)
+                    .append(" text=\"").append(dumpField(nodeText.take(FULL_TREE_DUMP_TEXT_LIMIT))).append("\"")
+                    .append(" isEditable=").append(node.isEditable)
+                    .append(" isClickable=").append(node.isClickable)
+                    .append(" isScrollable=").append(node.isScrollable)
+                    .append(" isVisibleToUser=").append(node.isVisibleToUser)
+                    .append(" isEnabled=").append(node.isEnabled)
+                    .append(" bounds=").append(bounds.flattenToString())
+                    .append(" childCount=").append(children)
+                    .appendLine()
+                
+                if (depth >= FULL_TREE_DUMP_MAX_DEPTH) {
+                    if (children > 0) depthTruncatedNodes++
+                } else {
+                    for (index in 0 until children) {
+                        val child = node.getChild(index)
+                        if (child != null) queue.add(child to (depth + 1))
+                    }
+                }
+            } catch (error: Exception) {
+                nodeReadErrors++
+                output.append("NODE_READ_ERROR #").append(visited)
+                    .append(" depth=").append(depth)
+                    .append(" error=").append(error.javaClass.simpleName)
+                    .appendLine()
+            } finally {
+                node.recycle()
+            }
+        }
+
+        nodeLimitReached = queue.isNotEmpty()
+        val queuedNotVisited = queue.size
+        while (queue.isNotEmpty()) queue.removeFirst().first.recycle()
+
+        output.appendLine()
+        output.appendLine("DUMP SUMMARY")
+        output.appendLine("nodes_visited=$visited")
+        output.appendLine("node_limit=$FULL_TREE_DUMP_MAX_NODES")
+        output.appendLine("max_depth=$FULL_TREE_DUMP_MAX_DEPTH")
+        output.appendLine("depth_truncated_nodes=$depthTruncatedNodes")
+        output.appendLine("node_limit_reached=$nodeLimitReached")
+        output.appendLine("queued_nodes_not_visited=$queuedNotVisited")
+        output.appendLine("node_read_errors=$nodeReadErrors")
+        output.appendLine("truncated=${nodeLimitReached || depthTruncatedNodes > 0 || nodeReadErrors > 0}")
+        return FullTreeDumpResult(output.toString(), visited, textChars)
+    }
+
+    private fun dumpField(value: String): String = value
+        .replace("\\", "\\\\")
+        .replace("\r", "\\r")
+        .replace("\n", "\\n")
+        .replace("\t", "\\t")
+        .replace("\"", "\\\"")
+
     override fun onInterrupt() {
         if (!getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_MONITORING_PAUSED, false)) {
             recordEvent(System.currentTimeMillis(), "SERVICE_INTERRUPTED", "", "SERVICE_INTERRUPTED")
@@ -1919,6 +2096,12 @@ class ChatGptAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        @Volatile private var connectedInstance: ChatGptAccessibilityService? = null
+
+        fun requestFullTreeDump(delayMs: Long): Boolean = connectedInstance?.scheduleFullTreeDump(delayMs) ?: false
+        private const val FULL_TREE_DUMP_MAX_NODES = 5000
+        private const val FULL_TREE_DUMP_MAX_DEPTH = 60
+        private const val FULL_TREE_DUMP_TEXT_LIMIT = 200
         private const val ACCESSIBILITY_BATCH_DELAY_MS = 180L
         private const val HEARTBEAT_INTERVAL_MS = 10L * 60L * 1000L
         private const val CONTEXT_HANDOFF_RETRY_DELAY_MS = 2000L
