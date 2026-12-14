@@ -123,13 +123,13 @@ class MainActivity : Activity() {
                 val delayMs = listOf(5000L, 10000L, 15000L, 30000L)[dumpDelaySpinner.selectedItemPosition]
                 getSharedPreferences(ChatGptAccessibilityService.PREFS_NAME, MODE_PRIVATE).edit()
                     .putLong("full_tree_dump_delay_ms", delayMs).apply()
-                val requested = ChatGptAccessibilityService.requestFullTreeDump(delayMs)
-                if (requested) {
+                val scheduleStatus = ChatGptAccessibilityService.requestFullTreeDump(delayMs)
+                if (scheduleStatus.startsWith("CAPTURE_SCHEDULED")) {
                     renderDumpStatus()
-                    Toast.makeText(this@MainActivity, "Dump scheduled. Switch to ChatGPT before the countdown ends.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MainActivity, "Capture scheduled. Switch to ChatGPT before the countdown ends.", Toast.LENGTH_LONG).show()
                 } else {
-                    dumpStatus.text = "CAPTURE_NOT_SCHEDULED: accessibility service unavailable or another dump is pending."
-                    Toast.makeText(this@MainActivity, dumpStatus.text, Toast.LENGTH_LONG).show()
+                    dumpStatus.text = scheduleStatus
+                    Toast.makeText(this@MainActivity, scheduleStatus, Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -397,9 +397,9 @@ class MainActivity : Activity() {
         val state = prefs.getString("full_tree_dump_status", "No full-tree dump requested yet.").orEmpty()
         val requestedAt = prefs.getLong("full_tree_dump_requested_at", 0L)
         val delayMs = prefs.getLong("full_tree_dump_delay_ms", 15000L)
-        if (state.startsWith("CAPTURE_PENDING") && requestedAt > 0L) {
+        if (state.startsWith("CAPTURE_SCHEDULED") && requestedAt > 0L) {
             val remaining = ((requestedAt + delayMs - System.currentTimeMillis()).coerceAtLeast(0L) + 999L) / 1000L
-            view.text = "CAPTURE_PENDING: capture in ${remaining}s. Return to ChatGPT before zero."
+            view.text = "CAPTURE_SCHEDULED: capture in ${remaining}s. Return to ChatGPT before zero."
             dumpStatusHandler.removeCallbacks(dumpStatusTick)
             if (remaining > 0L) dumpStatusHandler.postDelayed(dumpStatusTick, 250L)
         } else {
