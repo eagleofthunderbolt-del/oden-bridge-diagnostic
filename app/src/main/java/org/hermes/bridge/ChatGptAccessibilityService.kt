@@ -1523,6 +1523,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         pendingSendRunnable?.let(mainHandler::removeCallbacks)
         pendingVerificationRunnable?.let(mainHandler::removeCallbacks)
         heartbeatRunnable?.let(mainHandler::removeCallbacks)
+        fullTreeDumpRunnable?.let(mainHandler::removeCallbacks)
         if (heartbeatSettingReceiverRegistered) {
             unregisterReceiver(heartbeatSettingReceiver)
             heartbeatSettingReceiverRegistered = false
@@ -1532,8 +1533,10 @@ class ChatGptAccessibilityService : AccessibilityService() {
         pendingVerificationRunnable = null
         scheduledPendingVerificationId = null
         heartbeatRunnable = null
+        fullTreeDumpRunnable = null
         contextHandoffRetryRunnable = null
         scheduledPendingSendId = null
+        if (connectedInstance === this) connectedInstance = null
         super.onDestroy()
     }
 
@@ -1966,13 +1969,6 @@ class ChatGptAccessibilityService : AccessibilityService() {
         .replace("\n", "\\n")
         .replace("\t", "\\t")
         .replace("\"", "\\\"")
-
-    override fun onDestroy() {
-        fullTreeDumpRunnable?.let(mainHandler::removeCallbacks)
-        fullTreeDumpRunnable = null
-        if (connectedInstance === this) connectedInstance = null
-        super.onDestroy()
-    }
 
     override fun onInterrupt() {
         if (!getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_MONITORING_PAUSED, false)) {
