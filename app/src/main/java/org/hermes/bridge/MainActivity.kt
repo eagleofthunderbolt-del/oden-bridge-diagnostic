@@ -11,6 +11,8 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.widget.Button
+import android.widget.ArrayAdapter
+import android.widget.Spinner
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -32,6 +34,10 @@ class MainActivity : Activity() {
     private lateinit var eventSummary: TextView
     private lateinit var nightModeButton: Button
     private lateinit var heartbeatButton: Button
+    private lateinit var dumpDelaySpinner: Spinner
+    private lateinit var dumpStatus: TextView
+    private val dumpStatusHandler = Handler(Looper.getMainLooper())
+    private val dumpStatusTick = object : Runnable { override fun run() { renderDumpStatus() } }
     private lateinit var rootLayout: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,7 +52,7 @@ class MainActivity : Activity() {
         }
         status = TextView(this).apply { textSize = 16f; setPadding(0, 18, 0, 12) }
         val explain = TextView(this).apply {
-            text = "Odin monitors ChatGPT accessibility events but retains only explicit Odin action markers, exact context-handoff controls, and operational metadata needed for verification. Ordinary conversation text and full accessibility-node dumps are not stored. It accepts allowlisted DEVICE_TIME, DEVICE_STATUS, DIAGNOSTICS, and UPDATE_SELF actions, checks that the composer is empty, and returns results to this same conversation. While ChatGPT is generating, Odin waits before processing action markers, switching chats, or sending. Promotional Astra/Pro banners are ignored. For context continuation, Odin never clicks Continue in a new chat, never clears the composer, and never switches conversations automatically. You must choose the new chat yourself; Odin will only restore a saved continuation after it detects the new conversation and an empty composer. Optional heartbeat messages are OFF by default. You can enable or disable them with the Heartbeat button; when enabled, Odin sends one every ten minutes only while ChatGPT is foregrounded, idle, and its composer is empty. Android may delay delivery while the service or app is inactive. Missing or disabled Send controls are retried conservatively while the exact generated draft remains unchanged; uncertain sends are never blindly repeated. It does not run shell commands or access arbitrary files. Network access is limited to explicit update checks. Pause stops monitoring."
+            text = "Odin monitors ChatGPT accessibility events and automatically retains only explicit Odin action markers, exact context-handoff controls, and operational metadata needed for verification. Ordinary conversation text is not collected during routine monitoring. The explicit 'Dump everything with text' button captures every node from the active ChatGPT window, including text and descriptions without redaction, copies the dump, and saves it to Odin's app-specific files directory. It accepts allowlisted DEVICE_TIME, DEVICE_STATUS, DIAGNOSTICS, and UPDATE_SELF actions, checks that the composer is empty, and returns results to this same conversation. While ChatGPT is generating, Odin waits before processing action markers, switching chats, or sending. Promotional Astra/Pro banners are ignored. For context continuation, Odin never clicks Continue in a new chat, never clears the composer, and never switches conversations automatically. You must choose the new chat yourself; Odin will only restore a saved continuation after it detects the new conversation and an empty composer. Optional heartbeat messages are OFF by default. You can enable or disable them with the Heartbeat button; when enabled, Odin sends one every ten minutes only while ChatGPT is foregrounded, idle, and its composer is empty. Android may delay delivery while the service or app is inactive. Missing or disabled Send controls are retried conservatively while the exact generated draft remains unchanged; uncertain sends are never blindly repeated. It does not run shell commands or access arbitrary files. Network access is limited to explicit update checks. Pause stops monitoring."
             textSize = 14f
             setPadding(0, 0, 0, 12)
         }
@@ -98,6 +104,33 @@ class MainActivity : Activity() {
                 Toast.makeText(this@MainActivity,
                     if (enabled) "Heartbeat enabled" else "Heartbeat disabled",
                     Toast.LENGTH_SHORT).show()
+            }
+        }
+        val dumpDelayLabel = TextView(this).apply { text = "Switch-to-ChatGPT delay"; textSize = 14f }
+        dumpDelaySpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item,
+                listOf("5 seconds", "10 seconds", "15 seconds (default)", "30 seconds")).also {
+                it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+            val saved = getSharedPreferences(ChatGptAccessibilityService.PREFS_NAME, MODE_PRIVATE)
+                .getLong("full_tree_dump_delay_ms", 15000L)
+            setSelection(listOf(5000L, 10000L, 15000L, 30000L).indexOf(saved).takeIf { it >= 0 } ?: 2)
+        }
+        dumpStatus = TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 12); setTextIsSelectable(true) }
+        val dumpEverything = Button(this).apply {
+            text = "Dump everything with text"
+            setOnClickListener {
+                val delayMs = listOf(5000L, 10000L, 15000L, 30000L)[dumpDelaySpinner.selectedItemPosition]
+                getSharedPreferences(ChatGptAccessibilityService.PREFS_NAME, MODE_PRIVATE).edit()
+                    .putLong("full_tree_dump_delay_ms", delayMs).apply()
+                val scheduleStatus = ChatGptAccessibilityService.requestFullTreeDump(delayMs)
+                if (scheduleStatus.startsWith("CAPTURE_SCHEDULED")) {
+                    renderDumpStatus()
+                    Toast.makeText(this@MainActivity, "Capture scheduled. Switch to ChatGPT before the countdown ends.", Toast.LENGTH_LONG).show()
+                } else {
+                    dumpStatus.text = scheduleStatus
+                    Toast.makeText(this@MainActivity, scheduleStatus, Toast.LENGTH_LONG).show()
+                }
             }
         }
         val copy = Button(this).apply {
@@ -158,6 +191,10 @@ class MainActivity : Activity() {
         addButtonRow(monitoringButton, nightModeButton)
         addButtonRow(settings, updateButton)
         addButtonRow(heartbeatButton, refreshButton)
+        buttonGrid.addView(dumpDelayLabel)
+        buttonGrid.addView(dumpDelaySpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        buttonGrid.addView(dumpEverything, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        buttonGrid.addView(dumpStatus, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addButtonRow(copy, clear)
 
         val metaTitle = sectionTitle("Latest capture diagnostics")
@@ -241,6 +278,7 @@ class MainActivity : Activity() {
     }
 
     private fun refreshDiagnostics() {
+        renderDumpStatus()
         val prefs = getSharedPreferences(ChatGptAccessibilityService.PREFS_NAME, MODE_PRIVATE)
         val enabled = ChatGptAccessibilityService.isEnabled(this)
         val paused = prefs.getBoolean(ChatGptAccessibilityService.KEY_MONITORING_PAUSED, false)
@@ -352,6 +390,23 @@ class MainActivity : Activity() {
         Toast.makeText(this, "All Odin diagnostic logs copied. Paste them into ChatGPT.", Toast.LENGTH_LONG).show()
     }
 
+    private fun renderDumpStatus() {
+        if (!::dumpStatus.isInitialized) return
+        val view = dumpStatus
+        val prefs = getSharedPreferences(ChatGptAccessibilityService.PREFS_NAME, MODE_PRIVATE)
+        val state = prefs.getString("full_tree_dump_status", "No full-tree dump requested yet.").orEmpty()
+        val requestedAt = prefs.getLong("full_tree_dump_requested_at", 0L)
+        val delayMs = prefs.getLong("full_tree_dump_delay_ms", 15000L)
+        if (state.startsWith("CAPTURE_SCHEDULED") && requestedAt > 0L) {
+            val remaining = ((requestedAt + delayMs - System.currentTimeMillis()).coerceAtLeast(0L) + 999L) / 1000L
+            view.text = "CAPTURE_SCHEDULED: capture in ${remaining}s. Return to ChatGPT before zero."
+            dumpStatusHandler.removeCallbacks(dumpStatusTick)
+            if (remaining > 0L) dumpStatusHandler.postDelayed(dumpStatusTick, 250L)
+        } else {
+            view.text = state
+            dumpStatusHandler.removeCallbacks(dumpStatusTick)
+        }
+    }
     private fun sectionTitle(value: String) = TextView(this).apply {
         text = value
         textSize = 17f
@@ -370,5 +425,9 @@ class MainActivity : Activity() {
             Toast.makeText(this, installStatus, Toast.LENGTH_LONG).show()
         }
         status.append("\n" + UpdateManager.recoverAfterUpdate(this))
+        renderDumpStatus()
     }
+
+    override fun onPause() { dumpStatusHandler.removeCallbacks(dumpStatusTick); super.onPause() }
+    override fun onDestroy() { dumpStatusHandler.removeCallbacks(dumpStatusTick); super.onDestroy() }
 }
