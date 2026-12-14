@@ -8,8 +8,8 @@ Odin is an Android companion app that connects the ChatGPT Android interface to 
 
 | Item | Current source configuration |
 | --- | --- |
-| App version | **0.6.25** |
-| Version code | **60** |
+| App version | **0.6.27** |
+| Version code | **62** |
 | Android application ID | `org.hermes.bridge.v2` |
 | Android namespace | `org.hermes.bridge` |
 | Minimum Android version | Android 8.0 (API 26) |
@@ -28,7 +28,7 @@ These values describe the checked-in Gradle configuration. They do not imply tha
 - **Explicit action protocol:** recognizes a restricted set of named Odin/Hermes action markers rather than treating arbitrary conversation text as a device command.
 - **Fragment-aware detection:** reconstructs action markers that ChatGPT exposes across multiple accessibility nodes, with bounded input and an allowlist.
 - **Action lifecycle and recovery:** tracks pending actions and staged results so interrupted work can be diagnosed and recovered without blindly repeating uncertain sends.
-- **Diagnostics:** reports app version identity and relevant bridge/action state. Staged-update diagnostics inspect the canonical app-private staged APK path and report file/checksum/package metadata without installing or modifying it.
+- **Diagnostics:** reports app version identity and relevant bridge/action state. The explicit **Dump everything with text** control captures every node from the active ChatGPT accessibility root without node filtering or redaction, caps the capture at 5,000 nodes/depth 60, truncates text fields at 200 characters while preserving original lengths, copies the result to the clipboard, and saves `dump-YYYYMMDD-HHmmss.txt` under `Android/data/org.hermes.bridge.v2/files/`. Staged-update diagnostics inspect the canonical app-private staged APK path and report file/checksum/package metadata without installing or modifying it.
 - **Updater:** checks and stages app updates, validates update metadata, and uses Android's package-install flow where supported.
 - **Regression tests:** includes JVM tests for action-marker parsing, recovery decisions, and staged-update diagnostic formatting.
 
