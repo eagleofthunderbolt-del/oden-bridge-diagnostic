@@ -1813,34 +1813,42 @@ class ChatGptAccessibilityService : AccessibilityService() {
         prefs.edit().putString("processed_action_ids", ids.takeLast(50).joinToString(",")).apply()
     }
 
-    private fun scheduleFullTreeDump(): Boolean {
+    private fun scheduleFullTreeDump(delayMs: Long): Boolean {
         if (fullTreeDumpRunnable != null) return false
+        val safeDelayMs = delayMs.coerceIn(5000L, 30000L)
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val requestedAt = System.currentTimeMillis()
+        prefs.edit().putLong("full_tree_dump_requested_at", requestedAt)
+            .putLong("full_tree_dump_delay_ms", safeDelayMs).putString("full_tree_dump_status", "CAPTURE_PENDING").apply()
         lateinit var task: Runnable
         task = Runnable {
             if (fullTreeDumpRunnable === task) fullTreeDumpRunnable = null
             val root = rootInActiveWindow
             if (root == null) {
-                Toast.makeText(this, "No active accessibility window. Dump not created.", Toast.LENGTH_LONG).show()
+                val result = "CAPTURE_REFUSED_NO_ACTIVE_ROOT"
+                prefs.edit().putString("full_tree_dump_status", result).apply()
+                Toast.makeText(this, result, Toast.LENGTH_LONG).show()
                 return@Runnable
             }
             val rootPackage = root.packageName?.toString().orEmpty()
             if (rootPackage != CHATGPT_PACKAGE) {
                 root.recycle()
-                Toast.makeText(
-                    this,
-                    "Active window is not ChatGPT ($rootPackage). Switch to ChatGPT and try again.",
-                    Toast.LENGTH_LONG
-                ).show()
+                val result = "CAPTURE_REFUSED_WRONG_ROOT"
+                prefs.edit().putString("full_tree_dump_status", "$result package=$rootPackage").apply()
+                Toast.makeText(this, result, Toast.LENGTH_LONG).show()
                 return@Runnable
             }
 
-            val dump = try {
+            val capture = try {
                 buildFullAccessibilityTreeDump(root)
             } catch (error: Exception) {
                 root.recycle()
-                Toast.makeText(this, "Accessibility dump failed: ${error.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+                val result = "CAPTURE_FAILED error=${error.javaClass.simpleName}"
+                prefs.edit().putString("full_tree_dump_status", result).apply()
+                Toast.makeText(this, result, Toast.LENGTH_LONG).show()
                 return@Runnable
             }
+            val dump = capture.dump
 
             var fileResult = "FILE_FAILED"
             var savedPath = ""
@@ -1868,15 +1876,13 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 clipboardResult = "CLIPBOARD_FAILED: ${error.javaClass.simpleName}"
             }
 
-            val message = if (fileResult == "FILE_SAVED") {
-                "Full tree copied and saved: $savedPath"
-            } else {
-                "Full tree capture finished. $clipboardResult; $fileResult"
-            }
-            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            val result = "CAPTURE_SUCCESS nodes=${capture.nodes} chars=${capture.textChars}"
+            val details = "$result | $fileResult | $clipboardResult" + if (savedPath.isNotEmpty()) " | file=$savedPath" else ""
+            prefs.edit().putString("full_tree_dump_status", details).apply()
+            Toast.makeText(this, result, Toast.LENGTH_LONG).show()
         }
         fullTreeDumpRunnable = task
-        mainHandler.postDelayed(task, FULL_TREE_DUMP_DELAY_MS)
+        mainHandler.postDelayed(task, safeDelayMs)
         return true
     }
 
@@ -1884,13 +1890,16 @@ class ChatGptAccessibilityService : AccessibilityService() {
      * Diagnostic-only full traversal. No node/package/visibility/text filtering is applied.
      * The root is consumed and every visited AccessibilityNodeInfo is recycled.
      */
-    private fun buildFullAccessibilityTreeDump(root: AccessibilityNodeInfo): String {
+    private data class FullTreeDumpResult(val dump: String, val nodes: Int, val textChars: Int)
+
+    private fun buildFullAccessibilityTreeDump(root: AccessibilityNodeInfo): FullTreeDumpResult {
         val output = StringBuilder()
         val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
         queue.add(root to 0)
         var visited = 0
         var depthTruncatedNodes = 0
         var nodeReadErrors = 0
+        var textChars = 0
         var nodeLimitReached = false
 
         output.appendLine("ODIN FULL ACCESSIBILITY TREE DUMP")
@@ -1905,6 +1914,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             try {
                 val nodeText = node.text?.toString().orEmpty()
                 val description = node.contentDescription?.toString().orEmpty()
+                textChars += nodeText.length
                 val bounds = Rect()
                 node.getBoundsInScreen(bounds)
                 val children = node.childCount
@@ -1961,7 +1971,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         output.appendLine("queued_nodes_not_visited=$queuedNotVisited")
         output.appendLine("node_read_errors=$nodeReadErrors")
         output.appendLine("truncated=${nodeLimitReached || depthTruncatedNodes > 0 || nodeReadErrors > 0}")
-        return output.toString()
+        return FullTreeDumpResult(output.toString(), visited, textChars)
     }
 
     private fun dumpField(value: String): String = value
@@ -2088,9 +2098,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile private var connectedInstance: ChatGptAccessibilityService? = null
 
-        fun requestFullTreeDump(): Boolean = connectedInstance?.scheduleFullTreeDump() ?: false
-
-        private const val FULL_TREE_DUMP_DELAY_MS = 5000L
+        fun requestFullTreeDump(delayMs: Long): Boolean = connectedInstance?.scheduleFullTreeDump(delayMs) ?: false
         private const val FULL_TREE_DUMP_MAX_NODES = 5000
         private const val FULL_TREE_DUMP_MAX_DEPTH = 60
         private const val FULL_TREE_DUMP_TEXT_LIMIT = 200

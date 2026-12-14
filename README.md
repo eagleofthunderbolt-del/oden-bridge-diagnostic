@@ -8,8 +8,8 @@ Odin is an Android companion app that connects the ChatGPT Android interface to 
 
 | Item | Current source configuration |
 | --- | --- |
-| App version | **0.6.27** |
-| Version code | **62** |
+| App version | **0.6.28** |
+| Version code | **63** |
 | Android application ID | `org.hermes.bridge.v2` |
 | Android namespace | `org.hermes.bridge` |
 | Minimum Android version | Android 8.0 (API 26) |
@@ -32,7 +32,7 @@ These values describe the checked-in Gradle configuration. They do not imply tha
 - **Updater:** checks and stages app updates, validates update metadata, and uses Android's package-install flow where supported.
 - **Regression tests:** includes JVM tests for action-marker parsing, recovery decisions, and staged-update diagnostic formatting.
 
-For a full accessibility dump, open the target screen in ChatGPT, switch to Odin, tap **Dump everything with text**, and return to ChatGPT within five seconds. Odin captures only if the active root at capture time belongs to ChatGPT; it does not silently substitute another window. The completion toast reports the saved file path and clipboard result.
+For a full accessibility dump, choose a 5, 10, 15, or 30 second switch delay (15 seconds by default), tap **Dump everything with text**, and return to ChatGPT before the countdown expires. Odin captures only if the active root at capture time belongs to ChatGPT. The diagnostic screen displays the countdown and persists the final `CAPTURE_SUCCESS nodes=<N> chars=<N>` or `CAPTURE_REFUSED_WRONG_ROOT` status for review after returning to Odin.
 
 The exact supported behavior is determined by the current source and the regression baseline, not by this summary. See [the regression baseline](docs/REGRESSION_BASELINE.md) for the incident history, invariants, and required checks.
 

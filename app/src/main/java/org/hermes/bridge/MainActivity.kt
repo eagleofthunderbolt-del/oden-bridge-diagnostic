@@ -11,6 +11,8 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.widget.Button
+import android.widget.ArrayAdapter
+import android.widget.Spinner
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -32,6 +34,10 @@ class MainActivity : Activity() {
     private lateinit var eventSummary: TextView
     private lateinit var nightModeButton: Button
     private lateinit var heartbeatButton: Button
+    private lateinit var dumpDelaySpinner: Spinner
+    private var dumpStatus: TextView? = null
+    private val dumpStatusHandler = Handler(Looper.getMainLooper())
+    private val dumpStatusTick = object : Runnable { override fun run() { renderDumpStatus() } }
     private lateinit var rootLayout: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -100,16 +106,31 @@ class MainActivity : Activity() {
                     Toast.LENGTH_SHORT).show()
             }
         }
+        val dumpDelayLabel = TextView(this).apply { text = "Switch-to-ChatGPT delay"; textSize = 14f }
+        dumpDelaySpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item,
+                listOf("5 seconds", "10 seconds", "15 seconds (default)", "30 seconds")).also {
+                it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+            val saved = getSharedPreferences(ChatGptAccessibilityService.PREFS_NAME, MODE_PRIVATE)
+                .getLong("full_tree_dump_delay_ms", 15000L)
+            setSelection(listOf(5000L, 10000L, 15000L, 30000L).indexOf(saved).takeIf { it >= 0 } ?: 2)
+        }
+        dumpStatus = TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 12); setTextIsSelectable(true) }
         val dumpEverything = Button(this).apply {
             text = "Dump everything with text"
             setOnClickListener {
-                val requested = ChatGptAccessibilityService.requestFullTreeDump()
-                Toast.makeText(
-                    this@MainActivity,
-                    if (requested) "Switch to ChatGPT now. Capturing its active window in 5 seconds."
-                    else "Accessibility service is not connected or a dump is already pending.",
-                    Toast.LENGTH_LONG
-                ).show()
+                val delayMs = listOf(5000L, 10000L, 15000L, 30000L)[dumpDelaySpinner.selectedItemPosition]
+                getSharedPreferences(ChatGptAccessibilityService.PREFS_NAME, MODE_PRIVATE).edit()
+                    .putLong("full_tree_dump_delay_ms", delayMs).apply()
+                val requested = ChatGptAccessibilityService.requestFullTreeDump(delayMs)
+                if (requested) {
+                    renderDumpStatus()
+                    Toast.makeText(this@MainActivity, "Dump scheduled. Switch to ChatGPT before the countdown ends.", Toast.LENGTH_LONG).show()
+                } else {
+                    dumpStatus?.text = "CAPTURE_NOT_SCHEDULED: accessibility service unavailable or another dump is pending."
+                    Toast.makeText(this@MainActivity, dumpStatus?.text ?: "Dump not scheduled", Toast.LENGTH_LONG).show()
+                }
             }
         }
         val copy = Button(this).apply {
@@ -170,9 +191,10 @@ class MainActivity : Activity() {
         addButtonRow(monitoringButton, nightModeButton)
         addButtonRow(settings, updateButton)
         addButtonRow(heartbeatButton, refreshButton)
-        buttonGrid.addView(dumpEverything, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
+        buttonGrid.addView(dumpDelayLabel)
+        buttonGrid.addView(dumpDelaySpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        buttonGrid.addView(dumpEverything, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        buttonGrid.addView(dumpStatus, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addButtonRow(copy, clear)
 
         val metaTitle = sectionTitle("Latest capture diagnostics")
@@ -256,6 +278,7 @@ class MainActivity : Activity() {
     }
 
     private fun refreshDiagnostics() {
+        renderDumpStatus()
         val prefs = getSharedPreferences(ChatGptAccessibilityService.PREFS_NAME, MODE_PRIVATE)
         val enabled = ChatGptAccessibilityService.isEnabled(this)
         val paused = prefs.getBoolean(ChatGptAccessibilityService.KEY_MONITORING_PAUSED, false)
@@ -367,6 +390,22 @@ class MainActivity : Activity() {
         Toast.makeText(this, "All Odin diagnostic logs copied. Paste them into ChatGPT.", Toast.LENGTH_LONG).show()
     }
 
+    private fun renderDumpStatus() {
+        val view = dumpStatus ?: return
+        val prefs = getSharedPreferences(ChatGptAccessibilityService.PREFS_NAME, MODE_PRIVATE)
+        val state = prefs.getString("full_tree_dump_status", "No full-tree dump requested yet.").orEmpty()
+        val requestedAt = prefs.getLong("full_tree_dump_requested_at", 0L)
+        val delayMs = prefs.getLong("full_tree_dump_delay_ms", 15000L)
+        if (state.startsWith("CAPTURE_PENDING") && requestedAt > 0L) {
+            val remaining = ((requestedAt + delayMs - System.currentTimeMillis()).coerceAtLeast(0L) + 999L) / 1000L
+            view.text = "CAPTURE_PENDING: capture in ${remaining}s. Return to ChatGPT before zero."
+            dumpStatusHandler.removeCallbacks(dumpStatusTick)
+            if (remaining > 0L) dumpStatusHandler.postDelayed(dumpStatusTick, 250L)
+        } else {
+            view.text = state
+            dumpStatusHandler.removeCallbacks(dumpStatusTick)
+        }
+    }
     private fun sectionTitle(value: String) = TextView(this).apply {
         text = value
         textSize = 17f
@@ -385,5 +424,9 @@ class MainActivity : Activity() {
             Toast.makeText(this, installStatus, Toast.LENGTH_LONG).show()
         }
         status.append("\n" + UpdateManager.recoverAfterUpdate(this))
+        renderDumpStatus()
     }
+
+    override fun onPause() { dumpStatusHandler.removeCallbacks(dumpStatusTick); super.onPause() }
+    override fun onDestroy() { dumpStatusHandler.removeCallbacks(dumpStatusTick); super.onDestroy() }
 }
