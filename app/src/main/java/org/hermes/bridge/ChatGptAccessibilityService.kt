@@ -1374,7 +1374,12 @@ class ChatGptAccessibilityService : AccessibilityService() {
     private fun deferPendingSend(id: String, reason: String) {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (prefs.getString("pending_action_id", null) != id ||
-            !isPendingSendStageClickEligible(prefs.getString("pending_action_stage", "DRAFT_SET"))) return
+            prefs.getString("pending_action_result", null) != result ||
+            !isPendingSendStageClickEligible(prefs.getString("pending_action_stage", "DRAFT_SET"))) {
+            recordEvent(System.currentTimeMillis(), "ACTION_SEND_ATTEMPT_SKIPPED", CHATGPT_PACKAGE,
+                "id=" + id + " reason=CAPTURED_RESULT_STALE")
+            return
+        }
         val attempts = (prefs.getInt("pending_action_retry_count", 0) + 1).coerceAtMost(10)
         prefs.edit().putInt("pending_action_retry_count", attempts).apply()
         // Back off from 2s to at most 30s. Accessibility events can wake the
@@ -1412,6 +1417,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             }
             if (!prefs.getBoolean(KEY_MONITORING_PAUSED, false) &&
                 prefs.getString("pending_action_id", null) == id &&
+                prefs.getString("pending_action_result", null) == result &&
                 isPendingSendStageClickEligible(prefs.getString("pending_action_stage", "DRAFT_SET"))) {
                 recordEvent(System.currentTimeMillis(), "ACTION_SEND_CALLBACK_STARTED", CHATGPT_PACKAGE,
                     "id=" + id)
