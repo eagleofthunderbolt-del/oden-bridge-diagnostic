@@ -7,6 +7,16 @@ import org.junit.Test
 
 class PendingActionRecoveryTest {
     @Test
+    fun onlyPreDispatchDraftStageCanEnterSendScheduler() {
+        assertTrue(isPendingSendStageClickEligible("DRAFT_SET"))
+        assertFalse(isPendingSendStageClickEligible("SEND_ATTEMPTED"))
+        assertFalse(isPendingSendStageClickEligible("UNCERTAIN"))
+        assertFalse(isPendingSendStageClickEligible("BLOCKED_USER_DRAFT"))
+        assertFalse(isPendingSendStageClickEligible("STAGED_NOT_DISPATCHED"))
+        assertFalse(isPendingSendStageClickEligible(null))
+    }
+
+    @Test
     fun uncertainSubmissionIsQuarantinedOnlyAfterVerificationTtl() {
         val submittedAt = 1_000L
         val ttl = 600_000L
