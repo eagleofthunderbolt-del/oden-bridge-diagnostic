@@ -283,3 +283,33 @@ Build the device-side tool layer as a small typed registry around the existing s
 - Bumped the SQLite ledger database to version 2 for `UNKNOWN_ACKNOWLEDGED`. The 1->2 upgrade is non-destructive: table layout and existing rows remain unchanged; only a state-schema metadata version is recorded. Downgrades remain explicitly unsupported.
 - Archive deletion now requires both `exported=true` and `acknowledged=true` in `QuarantinedPayloadStore`, not merely a UI button path. MainActivity records successful clipboard copy, verifies the archived payload against the SQLite result digest, commits the exact root acknowledgement, persists the archive acknowledgement, and only then deletes the payload.
 - Clipboard failure and export-recording failure are surfaced; the archive is retained. A crash after ledger acknowledgement but before archive acknowledgement/deletion is idempotently retryable: root acknowledgement returns ALREADY_APPLIED, and the payload remains until store acknowledgement and deletion succeed.
+
+
+## 2026-12-22 — Post-update child, verification evidence and quarantine acknowledgement
+
+### Post-install updater child operation
+- `UpdateManager.stagePostUpdateReport()` creates a new `<parent>_post` request ID and a distinct `UPDATE_SELF_POST` result. This is not a callback continuation of the initial UPDATE_SELF marker root.
+- Added closed `UPDATER / UPDATE_REPORT / UPDATE_SELF_POST` identity pairing. Its semantic reference binds both parent request ID and parent identity digest.
+- Child admission requires the parent row to be `VERIFIED_TERMINAL`, `origin=MARKER`, `operation_type=MARKER_ACTION`, `tool_name=UPDATE_SELF`, and the exact parent digest. Missing, unknown, legacy-unverified, wrong-tool or digest-mismatched parents reject child admission.
+- Child has its own permanent identity and unresolved reservation budget. The parent root is never mutated or reused. Startup reconstruction and pending-stage recovery use the same semantic reference.
+- Added identity and real-SQLite tests for child admission, duplicate idempotency, UNKNOWN-parent rejection and parent-digest mismatch.
+
+### Positive delivery evidence
+- Centralized `isPositiveDeliveryEvidence()`. A positive verification now requires: composer node found, composer empty, bounded visible-tree scan complete, and exact saved result visible. Both ordinary verification and diagnostics-only recovery use this predicate.
+- A partial scan or missing composer cannot mark VERIFIED_TERMINAL. Absence of the exact result remains UNKNOWN, never NOT_SENT.
+- Open issue: the accessibility tree does not expose a stable conversation identifier in the current implementation. Exact request IDs reduce accidental cross-chat matches but are not a formal destination binding. This remains an explicit review/merge risk pending Wilbur's source-level challenge and/or a device-backed destination signal.
+
+### User-recoverable quarantine lifecycle
+- `QuarantinedPayloadStore` stores exact result bytes in app-private SharedPreferences only after the SQLite root is durably QUARANTINED_UNKNOWN. Caps: 64 entries, 1 MiB total, 32 KiB per result. There is no eviction or automatic retention deletion.
+- If archive capacity or storage fails, the exact result stays in the active pending slot at stage QUARANTINED_UNKNOWN. The slot is non-sendable and blocks new work. The service retries archival after accessibility events or the app-scoped archive-change broadcast.
+- MainActivity exposes a Review uncertain results flow. The user can inspect/copy the exact payload. Clipboard failure, digest mismatch, or storage failure leaves the copy intact.
+- Deletion requires both a recorded successful copy and explicit acknowledgement that the delivery outcome remains UNKNOWN. `OperationLedger.acknowledgeUnknown()` changes only `QUARANTINED_UNKNOWN -> UNKNOWN_ACKNOWLEDGED`; it does not claim delivery or non-delivery.
+- UNKNOWN_ACKNOWLEDGED releases only unresolved-operation capacity. Permanent request ID, identity digest and attempt history remain in SQLite forever; every replay/stage/dispatch path still rejects the root. The archive itself requires both exported and acknowledged flags before deletion.
+- Archive deletion, ledger acknowledgement and archive acknowledgement are separate durable steps. A crash leaves the payload available and the steps are idempotently retryable.
+- App manifest has `allowBackup=false`. The archive is app-private and is not sent to a network endpoint. It is not encrypted at rest; this privacy trade-off has been explicitly put to Wilbur for challenge.
+
+### Current tests and evidence
+- Robolectric/JUnit tests now cover identity canonicalization, fixed digest vector, closed semantic pairing, send-stage eligibility, captured pending tuple, positive verification evidence, SQLite transactions/reopen, legacy migration failure and recovery, v1->v2 non-destructive migration, context attempt-generation recovery, updater child admission, archive capacity/no-eviction/export acknowledgement, and tombstone persistence after payload deletion.
+- The tests have been added to the repository but have not been executed in this session. No successful CI workflow run is associated with the current PR head, and no physical-device test has been performed. Do not infer build/test success from source changes.
+- PR #8 remains open and unmerged. `CONFIRM_NOT_SENT` remains disabled and is recorded as a permanent rejected command identity until an atomic one-shot authorization implementation is separately reviewed.
+- Wilbur has been explicitly tagged and asked to independently challenge prepared-result crash recovery, all producer admission paths, updater child linkage, quarantine privacy/retention, UNKNOWN acknowledgement and destination verification. No new Wilbur response/review is present in the latest fetched PR discussion; do not represent this as his acceptance.
