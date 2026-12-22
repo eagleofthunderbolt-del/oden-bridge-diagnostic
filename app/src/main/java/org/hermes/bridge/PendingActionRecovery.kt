@@ -70,7 +70,7 @@ internal fun isPreparedContextAttemptEligible(
     return when (currentGeneration) {
         sourceGeneration -> attemptState == SendAttemptState.AUTHORIZED_NOT_STAGED ||
             attemptState == SendAttemptState.STAGED_NOT_DISPATCHED
-        if (sourceGeneration == -1) 1 else sourceGeneration + 1 ->
+        (if (sourceGeneration == -1) 1 else sourceGeneration + 1) ->
             attemptState == SendAttemptState.STAGED_NOT_DISPATCHED
         else -> false
     }
