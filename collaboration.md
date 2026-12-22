@@ -396,3 +396,8 @@ Build the device-side tool layer as a small typed registry around the existing s
 - The dedicated `USER_ATTESTED_DELIVERY` phase token is now reserved against generic updater callback insertion, preventing a callback from pre-empting the durable attestation event in the shared event table.
 - User attestation is valid only before the original dispatch uncertainty TTL, not a fresh TTL starting when visibility is detected. MainActivity checks the same submitted-at timestamp both when opening the dialog and immediately before the SQLite terminal transaction. The button is enabled from authoritative ledger state and the deadline, not only from a potentially stale preference flag.
 - If the original submit timestamp is missing, the service fails closed to UNKNOWN rather than granting an indefinite attestation window. The service timeout watchdog remains driven by the durable AWAITING_USER_CONFIRMATION attempt state even if the preference projection commit fails.
+
+
+### Attestation timeout retry hardening
+- MainActivity now derives the confirmation button from the authoritative ledger attempt state plus the original submit-time TTL, not only from the SharedPreferences verification flag. It rechecks the same timestamp immediately before the terminal transaction, preventing a dialog opened before expiry from authorizing a late attestation.
+- If the preference projection commit fails after the ledger enters AWAITING_USER_CONFIRMATION, the service still schedules the TTL watchdog. If the TTL preference update or UNKNOWN transaction fails, it retries from the durable awaiting state rather than silently abandoning the operation.
