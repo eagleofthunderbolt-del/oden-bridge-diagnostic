@@ -65,6 +65,102 @@ class OperationLedgerTest {
     }
 
     @Test
+    fun userAttestationIsDistinctTerminalAndAtomicallyBoundToExactAttempt() {
+        val ledger = newLedger("ledger_user_attested.db")
+        val operation = identity("user-attested-1")
+        val result = "ODIN_RESULT id=user-attested-1 tool=DEVICE_TIME"
+        stageAndBegin(ledger, operation, result, 10L)
+
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markAwaitingUserConfirmation(
+                operation.requestId, operation.digestHex(), 1, result, 20L
+            )
+        )
+        val awaiting = ledger.snapshot(operation.requestId)!!
+        assertEquals(OperationRootState.ACTIVE, awaiting.rootState)
+        assertEquals(SendAttemptState.AWAITING_USER_CONFIRMATION, awaiting.attemptState)
+
+        assertEquals(
+            LedgerTransition.REJECTED,
+            ledger.markUserAttestedDelivery(
+                operation.requestId, operation.digestHex(), 1, result + " changed", 21L
+            )
+        )
+        assertEquals(
+            LedgerTransition.IDENTITY_CONFLICT,
+            ledger.markUserAttestedDelivery(
+                operation.requestId, "f".repeat(64), 1, result, 22L
+            )
+        )
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markUserAttestedDelivery(
+                operation.requestId, operation.digestHex(), 1, result, 23L
+            )
+        )
+        assertEquals(
+            LedgerTransition.ALREADY_APPLIED,
+            ledger.markUserAttestedDelivery(
+                operation.requestId, operation.digestHex(), 1, result, 24L
+            )
+        )
+        val terminal = ledger.snapshot(operation.requestId)!!
+        assertEquals(OperationRootState.USER_ATTESTED_DELIVERY, terminal.rootState)
+        assertEquals(SendAttemptState.USER_ATTESTED_DELIVERY, terminal.attemptState)
+        assertEquals(LedgerAdmission.ALREADY_EXISTS, ledger.reserveOperation(operation, 25L))
+        assertFalse(ledger.canResumeStagedAttempt(
+            operation.requestId, operation.digestHex(), 1, result
+        ))
+    }
+
+    @Test
+    fun unknownOperationCannotBeRevivedByUserAttestation() {
+        val ledger = newLedger("ledger_user_attested_unknown.db")
+        val operation = identity("user-attested-unknown")
+        val result = "ODIN_RESULT id=user-attested-unknown"
+        stageAndBegin(ledger, operation, result, 30L)
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markUnknown(operation.requestId, 1, result, 33L)
+        )
+        assertEquals(
+            LedgerTransition.REJECTED,
+            ledger.markUserAttestedDelivery(
+                operation.requestId, operation.digestHex(), 1, result, 34L
+            )
+        )
+        assertEquals(
+            OperationRootState.QUARANTINED_UNKNOWN,
+            ledger.snapshot(operation.requestId)?.rootState
+        )
+    }
+
+    @Test
+    fun awaitingUserConfirmationCanExpireToUnknownWithoutResend() {
+        val ledger = newLedger("ledger_user_attested_timeout.db")
+        val operation = identity("user-attested-timeout")
+        val result = "ODIN_RESULT id=user-attested-timeout"
+        stageAndBegin(ledger, operation, result, 40L)
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markAwaitingUserConfirmation(
+                operation.requestId, operation.digestHex(), 1, result, 43L
+            )
+        )
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markUnknown(operation.requestId, 1, result, 44L)
+        )
+        val terminal = ledger.snapshot(operation.requestId)!!
+        assertEquals(OperationRootState.QUARANTINED_UNKNOWN, terminal.rootState)
+        assertEquals(SendAttemptState.UNKNOWN, terminal.attemptState)
+        assertFalse(ledger.canResumeStagedAttempt(
+            operation.requestId, operation.digestHex(), 1, result
+        ))
+    }
+
+    @Test
     fun requestIdentityIsPermanentAndChangedDigestConflicts() {
         val ledger = newLedger("ledger_identity.db")
         val original = identity("identity-1")
