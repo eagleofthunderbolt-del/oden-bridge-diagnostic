@@ -177,3 +177,35 @@ Build the device-side tool layer as a small typed registry around the existing s
 - The 0.6.26 CI release evidence recorded above belongs to this bridge repository's earlier release and must not be confused with the later user-reported 0.6.34 device snapshot.
 - No new source changes, build, APK publication, or physical-device verification were performed in this log-consolidation step.
 - Next verification should identify the two installed package IDs/version codes, establish which app owns the active notification listener, and capture a fresh end-to-end event trace before claiming signal detection works.
+
+
+
+## 2026-12-22 — Bilateral quarantine review and first containment patch
+
+### Wilbur's independent findings
+- Wilbur challenged the original `SEND_ATTEMPTED` handling and found three separate post-click re-arm paths: verifier rewinds when the exact result remains in the composer; `ACTION_CLICK` false return resets DRAFT_SET and defers another click; `CONFIRM_NOT_SENT` accepts legacy SEND_ATTEMPTED/UNCERTAIN and re-stages the same result.
+- Wilbur also found startup/event processing still admits pending work from SharedPreferences before any durable ledger bootstrap, and the bounded 20-entry quarantine history is not a permanent replay tombstone.
+- His strict-policy acceptance: after any DISPATCH_INTENT, no second attempt; UNKNOWN/QUARANTINED_UNKNOWN and VERIFIED_TERMINAL remain permanently ineligible. Startup may resume only the same STAGED_NOT_DISPATCHED generation through the final gate. Any DB read/commit failure blocks pending work.
+- Wilbur confirmed the existing CONFIRM_NOT_SENT command ID is only checked against the rolling 50-ID preference list and is not atomically bound to target/digest/result/attempt generation.
+
+### Orville changes on PR #8 branch `fix/uncertain-pending-action-quarantine`
+- Added `OperationIdentity.kt` and `OperationIdentityTest.kt`: versioned domain-separated SHA-256 identity digest; length-prefixed UTF-8; explicit nullable-field encoding; request ID excluded from digest and used as primary key; semantic fields and schema version included; fixed digest vector and malformed-input tests.
+- Changed verifier behavior so exact result remaining in composer after the click boundary becomes UNCERTAIN/read-only and never rewinds to DRAFT_SET or schedules a second click.
+- Changed the Send ACTION_CLICK path to synchronously commit SEND_ATTEMPTED plus submission timestamp before invocation. A false return/exception is treated as unresolved; it does not reset DRAFT_SET or schedule another click. Verification is scheduled only.
+- Legacy SEND_ATTEMPTED records without timestamps are treated as uncertain and kept fail-closed rather than inferred pre-dispatch.
+- Centralized DRAFT_SET-only click eligibility and used it in the pending scheduler, callback and send entry point.
+- Disabled legacy CONFIRM_NOT_SENT recovery for every SharedPreferences state until a durable ledger can prove full attempt history and atomically bind command/target/digest/generation. Added tests for this fail-closed behavior.
+- Posted a proposed SQLite schema and capacity policy for Wilbur's adversarial review: permanent operation roots, per-generation send attempts, optional recovery authorization, callback event idempotency, migration metadata; 4,096 permanent identities / 1 MiB identity bytes / 64 unresolved roots; no eviction.
+
+### Current evidence and limitations
+- PR #8 remains open and unmerged. The implementation branch is still an interim containment patch, not safe to integrate.
+- CI run #448 (ID `51048431601`) was cancelled. No successful test/build result is claimed for these changes.
+- No physical-device testing was performed.
+- No SQLite ledger, permanent root tombstones, generation-bound final click gate, startup bootstrap gate, or full producer admission integration exists yet.
+- The 20-entry quarantine history remains a display/audit projection only until the authoritative ledger is implemented.
+
+### Open bilateral design points
+- Wilbur is reviewing the identity primitive, proposed schema, capacity sizing, legacy migration behavior, and remaining startup/event ordering paths.
+- Orville's current migration position: import valid retained IDs as LEGACY_UNVERIFIED in one transaction; if any nonblank line is malformed, preserve the raw preference value and globally block pending work rather than silently skipping an unknown ID.
+- Orville's current strict-policy simplification: record CONFIRM_NOT_SENT commands as permanent command identities with rejected outcomes; defer a separate recovery-authorization table unless a valid pre-dispatch authorization use case is identified.
+- Next implementation gate: agree schema/capacity/migration semantics, then add SQLite persistence tests and wire ledger bootstrap before all startup recovery, accessibility event processing, producer admission, scheduling and final click.
