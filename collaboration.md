@@ -331,3 +331,11 @@ Build the device-side tool layer as a small typed registry around the existing s
 - A full scan of a different ChatGPT conversation could therefore satisfy the current predicate and transition the root to VERIFIED_TERMINAL. This conflicts with the earlier finding that `resultScanComplete` is traversal completion, not destination binding.
 - Orville posted a blocking design proposal: exact result visible + empty composer should become AWAITING_USER_CONFIRMATION, not VERIFIED_TERMINAL. MainActivity should ask the user to visually confirm the exact result is in the intended conversation; this is an explicit user attestation, not a server receipt. Without confirmation before TTL, the operation becomes UNKNOWN and is never resent.
 - Wilbur has been asked to challenge the user-attestation model and propose a safe ledger representation. Do not merge while automatic verification remains destination-unbound.
+
+
+### Wilbur stale scheduled-send generation finding — implementation
+- Wilbur's earlier source review found that the queued send callback captured request ID and result bytes but not the durable attempt generation. A replacement attempt under the same root with byte-identical result could therefore be mistaken for the original callback.
+- Added a captured-generation predicate and regression test. `schedulePendingSend()` now captures the SQLite attempt generation, checks the SharedPreferences binding and current ledger generation when the callback runs, and passes the captured generation into `attemptPendingSend()`.
+- `attemptPendingSend()` rejects if either the preference generation or ledger generation differs from the captured generation. After accessibility traversal, immediately before `beginDispatch()`, it rechecks the same captured generation and identity binding. The post-commit preference fence also checks the exact generation.
+- The pending-send scheduler is now keyed by request ID plus attempt generation. A new generation replaces an older queued callback even when the request ID and exact result bytes are unchanged.
+- Added `PendingActionRecoveryTest.byteIdenticalReplacementAttemptCannotReuseQueuedGeneration`. This is source/test code only; no test execution or CI success is claimed.
