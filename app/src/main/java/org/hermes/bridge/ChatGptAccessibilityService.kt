@@ -1613,12 +1613,15 @@ class ChatGptAccessibilityService : AccessibilityService() {
             val processedIds = prefs.getString("processed_action_ids", "").orEmpty()
                 .split(",").filter { it.isNotBlank() }.toMutableSet()
             val existingRoot = operationLedger?.snapshot(requestId)
-            if (requestId in processedIds && existingRoot == null) {
+            val alreadyKnownToPreferences =
+                requestId in processedIds ||
+                    prefs.getString("updater_request_id", null) == requestId
+            if (alreadyKnownToPreferences && existingRoot == null) {
                 val rejected = operationLedger?.recordRejectedCommand(
                     identity, System.currentTimeMillis()
                 )
                 recordEvent(System.currentTimeMillis(), "UPDATER_CHECK_BLOCKED", CHATGPT_PACKAGE,
-                    "id=" + requestId + " reason=PROCESSED_ID_WITHOUT_LEDGER_ROOT outcome=" +
+                    "id=" + requestId + " reason=LEGACY_UPDATER_ID_WITHOUT_LEDGER_ROOT outcome=" +
                         rejected?.name)
                 return
             }
