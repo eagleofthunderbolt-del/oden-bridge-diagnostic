@@ -519,8 +519,16 @@ class ChatGptAccessibilityService : AccessibilityService() {
             LedgerAdmission.CREATED, LedgerAdmission.ALREADY_EXISTS -> {
                 val snapshot = ledger.snapshot(identity.requestId) ?: return false
                 snapshot.identityDigest == identity.digestHex() &&
-                    (snapshot.rootState == OperationRootState.RESERVED ||
-                        snapshot.rootState == OperationRootState.ACTIVE)
+                    when (snapshot.rootState) {
+                        OperationRootState.RESERVED -> true
+                        OperationRootState.ACTIVE ->
+                            snapshot.attemptState == null ||
+                                snapshot.attemptState == SendAttemptState.AUTHORIZED_NOT_STAGED ||
+                                snapshot.attemptState == SendAttemptState.STAGED_NOT_DISPATCHED
+                        OperationRootState.VERIFIED_TERMINAL,
+                        OperationRootState.QUARANTINED_UNKNOWN,
+                        OperationRootState.REJECTED_TERMINAL -> false
+                    }
             }
             else -> false
         }
