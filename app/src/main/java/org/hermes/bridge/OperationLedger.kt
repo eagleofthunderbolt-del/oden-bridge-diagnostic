@@ -742,6 +742,34 @@ internal class OperationLedger(
     }
 
     @Synchronized
+    fun matchesSavedResult(requestId: String, result: String): Boolean {
+        val db = try {
+            readableDatabase
+        } catch (_: Exception) {
+            return false
+        }
+        val digest = sha256(result)
+        val bytes = result.toByteArray(Charsets.UTF_8).size
+        return try {
+            if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) return false
+            val root = readRoot(db, requestId) ?: return false
+            val attempt = db.query(
+                TABLE_ATTEMPTS,
+                arrayOf("result_digest", "result_bytes"),
+                "request_id=?",
+                arrayOf(requestId),
+                null, null, "generation DESC", "1"
+            ).use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) to cursor.getInt(1) else null
+            } ?: return false
+            root.resultDigest == digest && root.resultBytes == bytes &&
+                attempt.first == digest && attempt.second == bytes
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @Synchronized
     fun snapshot(requestId: String): OperationLedgerSnapshot? {
         val db = try {
             readableDatabase
