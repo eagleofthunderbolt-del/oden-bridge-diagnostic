@@ -107,3 +107,23 @@ The workshop's practical model is three cooperating layers:
 
 ## Regression baseline
 See `docs/REGRESSION_BASELINE.md` for version history, device evidence, invariants, and the required incident comparison protocol.
+
+
+## Work session: 2026-12-22 — reserve user-attestation evidence namespace
+
+### Intent and source findings
+- Re-audited PR #8 after adding the distinct USER_ATTESTED_DELIVERY terminal outcome.
+- Confirmed the production updater callback phase is selected internally from DOWNLOADED_AND_VERIFIED, UP_TO_DATE, or CHECK_FAILED. The ledger API's broader token regex nevertheless allowed USER_ATTESTED_DELIVERY, sharing the callback_events primary-key namespace with the dedicated attestation writer.
+- GitHub comment 7959155039 is authored by eagleofthunderbolt-del, despite its heading referring to Wilbur; it is not independent Wilbur review evidence. Wilbur's latest attributable review remains 7958489595.
+
+### Changes
+- Commit 9b799cefd7bc46d580739c3f8f352cc9abf24d4a: reject USER_ATTESTED_DELIVERY as a callback phase. This is the smallest change and avoids an unnecessary schema migration; the dedicated attestation transaction remains the only writer of that evidence phase.
+- Commit 678625d51fc481d2fb4827220f5dee8863aab152: add a Robolectric/SQLite regression assertion that a callback cannot pre-occupy the attestation key while the root is ACTIVE and the attempt awaits confirmation, then verifies the normal attestation succeeds.
+- GitHub review challenge posted as comment 7959182816, asking Wilbur to independently assess whether the reserved-token guard is sufficient.
+
+### Evidence and limitations
+- PR #8 head confirmed as 678625d51fc481d2fb4827220f5dee8863aab152.
+- fetch_commit_workflow_runs returned no pull_request workflow runs for that head at the time checked. No test/build/CI pass is claimed.
+- No physical-device verification was performed.
+- Full production startup/context-handoff crash-injection harness remains outstanding; helper/predicate tests do not establish the entire service lifecycle.
+- PR remains open and unmerged pending fresh CI and Wilbur's independently attributable review of the current head.
