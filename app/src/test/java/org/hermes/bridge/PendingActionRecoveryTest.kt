@@ -50,11 +50,17 @@ class PendingActionRecoveryTest {
     }
 
     @Test
-    fun recoveryRequiresExactUncertainDeviceTimeOrDiagnosticsAction() {
+    fun recoveryRequiresExactProvenPreDispatchDeviceTimeOrDiagnosticsAction() {
         assertTrue(canConfirmNotSentRecovery(
-            "pending-1", "pending-1", "DEVICE_TIME", "SEND_ATTEMPTED", "UNCERTAIN"
+            "pending-1", "pending-1", "DEVICE_TIME", "STAGED_NOT_DISPATCHED", "PRE_DISPATCH"
         ))
         assertTrue(canConfirmNotSentRecovery(
+            "pending-1", "pending-1", "DIAGNOSTICS", "STAGED_NOT_DISPATCHED", "PRE_DISPATCH"
+        ))
+        assertFalse(canConfirmNotSentRecovery(
+            "pending-1", "pending-1", "DEVICE_TIME", "SEND_ATTEMPTED", "UNCERTAIN"
+        ))
+        assertFalse(canConfirmNotSentRecovery(
             "pending-1", "pending-1", "DIAGNOSTICS", "SEND_ATTEMPTED", "UNCERTAIN"
         ))
         assertFalse(canConfirmNotSentRecovery(
