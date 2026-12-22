@@ -70,6 +70,8 @@ class QuarantinedPayloadStoreTest {
         assertEquals(QuarantineArchiveResult.STORED, store.archive("export-1", result))
         assertFalse(store.deleteAfterExport("export-1"))
         assertTrue(store.markExported("export-1"))
+        assertFalse(store.deleteAfterExport("export-1"))
+        assertTrue(store.markAcknowledged("export-1"))
         assertTrue(store.deleteAfterExport("export-1"))
         assertFalse(store.deleteAfterExport("export-1"))
         assertNull(store.read("export-1"))
@@ -107,6 +109,7 @@ class QuarantinedPayloadStoreTest {
             LedgerTransition.APPLIED,
             ledger.acknowledgeUnknown(identity.requestId, unknown.identityDigest, 6L)
         )
+        assertTrue(store.markAcknowledged(identity.requestId))
         assertTrue(store.deleteAfterExport(identity.requestId))
         assertNull(store.read(identity.requestId))
 
@@ -122,6 +125,17 @@ class QuarantinedPayloadStoreTest {
             ledger.snapshot(identity.requestId)?.rootState
         )
         ledger.close()
+    }
+
+    @Test
+    fun archiveAcknowledgementRequiresPriorCopy() {
+        val store = QuarantinedPayloadStore(prefs)
+        assertEquals(QuarantineArchiveResult.STORED, store.archive("ack-before-copy", "result"))
+        assertFalse(store.markAcknowledged("ack-before-copy"))
+        assertFalse(store.deleteAfterExport("ack-before-copy"))
+        assertTrue(store.markExported("ack-before-copy"))
+        assertTrue(store.markAcknowledged("ack-before-copy"))
+        assertTrue(store.list().single().acknowledged)
     }
 
     @Test
