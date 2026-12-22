@@ -314,6 +314,68 @@ class OperationLedgerTest {
         )
     }
 
+    @Test
+    fun duplicateQuarantineIdsPersistMigrationBlockedAcrossRestart() {
+        val name = "ledger_duplicate_quarantine.db"
+        val ledger = newLedgerWithoutBootstrap(name)
+        val row = "100|duplicate-q|DEVICE_TIME|SEND_ATTEMPTED|0|90|UNKNOWN_NOT_REPLAYED"
+        assertFalse(ledger.bootstrapLegacyState("$row\\n$row", "", null, 200L))
+        assertEquals(
+            LedgerAdmission.MIGRATION_BLOCKED,
+            ledger.reserveOperation(identity("new-after-duplicate-q"), 201L)
+        )
+        ledger.close()
+
+        val reopened = OperationLedger(context, name)
+        assertFalse(reopened.bootstrapLegacyState("$row\\n$row", "", null, 202L))
+        assertEquals(
+            LedgerAdmission.MIGRATION_BLOCKED,
+            reopened.reserveOperation(identity("new-after-restart-q"), 203L)
+        )
+        reopened.close()
+    }
+
+    @Test
+    fun duplicateProcessedIdsPersistMigrationBlockedAcrossRestart() {
+        val name = "ledger_duplicate_processed.db"
+        val ledger = newLedgerWithoutBootstrap(name)
+        assertFalse(ledger.bootstrapLegacyState("", "duplicate-p,duplicate-p", null, 200L))
+        assertEquals(
+            LedgerAdmission.MIGRATION_BLOCKED,
+            ledger.reserveOperation(identity("new-after-duplicate-p"), 201L)
+        )
+        ledger.close()
+
+        val reopened = OperationLedger(context, name)
+        assertFalse(reopened.bootstrapLegacyState("", "duplicate-p,duplicate-p", null, 202L))
+        assertEquals(
+            LedgerAdmission.MIGRATION_BLOCKED,
+            reopened.reserveOperation(identity("new-after-restart-p"), 203L)
+        )
+        reopened.close()
+    }
+
+    @Test
+    fun quarantineAndProcessedNamespaceCollisionPersistsMigrationBlocked() {
+        val name = "ledger_cross_namespace_collision.db"
+        val ledger = newLedgerWithoutBootstrap(name)
+        val row = "100|collision-id|DEVICE_TIME|SEND_ATTEMPTED|0|90|UNKNOWN_NOT_REPLAYED"
+        assertFalse(ledger.bootstrapLegacyState(row, "collision-id", null, 200L))
+        assertEquals(
+            LedgerAdmission.MIGRATION_BLOCKED,
+            ledger.reserveOperation(identity("new-after-cross-collision"), 201L)
+        )
+        ledger.close()
+
+        val reopened = OperationLedger(context, name)
+        assertFalse(reopened.bootstrapLegacyState(row, "collision-id", null, 202L))
+        assertEquals(
+            LedgerAdmission.MIGRATION_BLOCKED,
+            reopened.reserveOperation(identity("new-after-cross-restart"), 203L)
+        )
+        reopened.close()
+    }
+
     private fun newLedgerWithoutBootstrap(name: String): OperationLedger {
         databaseNames += name
         context.deleteDatabase(name)
