@@ -112,3 +112,22 @@ internal fun sha256Utf8Hex(value: String): String =
     MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray(Charsets.UTF_8))
         .joinToString(separator = "") { byte -> "%02x".format(byte.toInt() and 0xff) }
+
+internal fun isPostUpdateReportHeader(
+    requestId: String,
+    firstLine: String,
+    expectedPostReportId: String?
+): Boolean {
+    val exactHeader = firstLine == "ODIN_RESULT id=$requestId tool=UPDATE_SELF_POST"
+    return exactHeader && (expectedPostReportId == null || expectedPostReportId == requestId)
+}
+
+internal fun isPostUpdateReportIdentityMismatch(
+    requestId: String,
+    firstLine: String,
+    expectedPostReportId: String?
+): Boolean {
+    val exactHeader = firstLine == "ODIN_RESULT id=$requestId tool=UPDATE_SELF_POST"
+    return (expectedPostReportId == requestId && !exactHeader) ||
+        (exactHeader && expectedPostReportId != null && expectedPostReportId != requestId)
+}
