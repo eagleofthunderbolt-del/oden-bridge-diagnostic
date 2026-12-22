@@ -1002,7 +1002,9 @@ internal class OperationLedger(
         result: String,
         now: Long
     ): LedgerTransition {
-        if (!CALLBACK_TOKEN_PATTERN.matches(phase) || generation <= 0) return LedgerTransition.REJECTED
+        if (!CALLBACK_TOKEN_PATTERN.matches(phase) ||
+            phase == USER_ATTESTED_DELIVERY_EVENT || generation <= 0
+        ) return LedgerTransition.REJECTED
         val db = try {
             writableDatabase
         } catch (_: Exception) {
