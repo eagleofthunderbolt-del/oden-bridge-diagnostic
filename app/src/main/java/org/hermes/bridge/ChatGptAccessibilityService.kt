@@ -1289,7 +1289,11 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val currentAttempt = operationLedger?.snapshot(requestId)
         if (currentAttempt?.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION) {
             val now = System.currentTimeMillis()
-            val elapsed = if (submittedAt > 0L) (now - submittedAt).coerceAtLeast(0L) else 0L
+            val elapsed = if (submittedAt > 0L) {
+                (now - submittedAt).coerceAtLeast(0L)
+            } else {
+                UNCERTAIN_ACTION_TTL_MS
+            }
             if (elapsed >= UNCERTAIN_ACTION_TTL_MS) {
                 val markedUncertain = prefs.edit()
                     .putString("pending_action_verification_state", "UNCERTAIN")
