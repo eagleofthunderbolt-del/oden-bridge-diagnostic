@@ -618,6 +618,19 @@ class ChatGptAccessibilityService : AccessibilityService() {
             return
         }
 
+        // Older builds may have persisted SEND_ATTEMPTED without a reliable
+        // submission timestamp. Preserve the lock as uncertain; never infer a
+        // fresh pre-dispatch state or re-arm a click from legacy preferences.
+        if (stage == "SEND_ATTEMPTED" && submittedAt <= 0L) {
+            if (verificationState != "UNCERTAIN") {
+                prefs.edit().putString("pending_action_verification_state", "UNCERTAIN").apply()
+                recordEvent(System.currentTimeMillis(), "ACTION_SEND_LEGACY_INTENT_UNTIMED",
+                    CHATGPT_PACKAGE, "id=" + requestId + " retry_blocked=true manual_review_required=true")
+            }
+            scheduleUncertainPendingReview(requestId, 60_000L)
+            return
+        }
+
         // A visible composer draft after the click boundary is not proof that
         // ACTION_CLICK was never invoked or that ChatGPT did not accept the action.
         // Preserve the attempt as uncertain and keep verification read-only.
