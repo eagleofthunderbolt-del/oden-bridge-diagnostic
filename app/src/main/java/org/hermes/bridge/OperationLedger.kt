@@ -119,6 +119,7 @@ internal class OperationLedger(
                 phase TEXT NOT NULL,
                 generation INTEGER NOT NULL,
                 result_digest TEXT NOT NULL,
+                result_bytes INTEGER NOT NULL,
                 accepted INTEGER NOT NULL,
                 created_at INTEGER NOT NULL,
                 PRIMARY KEY(root_request_id, phase, generation),
@@ -649,6 +650,7 @@ internal class OperationLedger(
             return LedgerTransition.STORAGE_ERROR
         }
         val digest = sha256(result)
+        val resultBytes = result.toByteArray(Charsets.UTF_8).size
         return try {
             db.beginTransaction()
             val root = readRoot(db, rootRequestId) ?: return LedgerTransition.REJECTED
@@ -657,20 +659,25 @@ internal class OperationLedger(
             }
             val existing = db.query(
                 TABLE_CALLBACK_EVENTS,
-                arrayOf("result_digest"),
+                arrayOf("result_digest", "result_bytes"),
                 "root_request_id=? AND phase=? AND generation=?",
                 arrayOf(rootRequestId, phase, generation.toString()),
                 null, null, null
-            ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+            ).use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) to cursor.getInt(1) else null
+            }
             if (existing != null) {
                 db.setTransactionSuccessful()
-                return if (existing == digest) LedgerTransition.ALREADY_APPLIED
-                else LedgerTransition.IDENTITY_CONFLICT
+                return if (existing.first == digest && existing.second == resultBytes) {
+                    LedgerTransition.ALREADY_APPLIED
+                } else {
+                    LedgerTransition.IDENTITY_CONFLICT
+                }
             }
             val newestGeneration = scalarLong(
                 db,
-                "SELECT COALESCE(MAX(generation),0) FROM callback_events WHERE root_request_id=? AND phase=?",
-                arrayOf(rootRequestId, phase)
+                "SELECT COALESCE(MAX(generation),0) FROM callback_events WHERE root_request_id=?",
+                arrayOf(rootRequestId)
             )
             if (generation <= newestGeneration) return LedgerTransition.REJECTED
             val values = ContentValues().apply {
@@ -678,6 +685,7 @@ internal class OperationLedger(
                 put("phase", phase)
                 put("generation", generation)
                 put("result_digest", digest)
+                put("result_bytes", resultBytes)
                 put("accepted", 1)
                 put("created_at", now)
             }
