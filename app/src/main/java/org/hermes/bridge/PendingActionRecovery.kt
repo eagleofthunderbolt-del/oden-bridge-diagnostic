@@ -56,6 +56,19 @@ internal fun isPreparedContextProvenanceValid(
         preparedResultDigest == sha256Utf8Hex(preparedResult) &&
         preparedResultBytes == preparedResult.toByteArray(Charsets.UTF_8).size
 
+internal fun isQuarantineArchiveRepairEligible(
+    rootState: OperationRootState,
+    activeMatchesLedger: Boolean,
+    archiveMatchesLedger: Boolean,
+    activeResult: String?,
+    archiveResult: String?
+): Boolean =
+    rootState == OperationRootState.QUARANTINED_UNKNOWN &&
+        activeMatchesLedger &&
+        !archiveMatchesLedger &&
+        !activeResult.isNullOrBlank() &&
+        activeResult != archiveResult
+
 internal fun isPreparedContextAttemptEligible(
     rootState: OperationRootState,
     attemptState: SendAttemptState?,
