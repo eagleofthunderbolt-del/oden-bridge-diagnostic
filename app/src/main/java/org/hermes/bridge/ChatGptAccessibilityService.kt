@@ -393,9 +393,23 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (!operationLedgerReady) return false
         val ledger = operationLedger ?: return false
         val snapshot = ledger.snapshot(requestId) ?: return false
-        val transition = if (snapshot.identityDigest == "LEGACY_UNVERIFIED") {
-            ledger.stageLegacyAttempt(requestId, result, System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        val transition = if (snapshot.attemptGeneration != null) {
+            val restaged = ledger.stageContinuationAttempt(
+                requestId,
+                snapshot.identityDigest,
+                snapshot.attemptGeneration,
+                result,
+                now
+            )
+            if (restaged.second != null) {
+                // bindLedgerPending reads the committed latest generation below.
+                restaged.first
+            } else {
+                restaged.first
+            }
         } else {
+            if (snapshot.identityDigest == "LEGACY_UNVERIFIED") return false
             val identity = when (toolName) {
                 "HEARTBEAT" -> heartbeatOperationIdentity(requestId)
                 "CONTEXT_RESUME" -> {
@@ -412,13 +426,12 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 else -> markerOperationIdentity(requestId, toolName) ?: return false
             }
             if (identity.digestHex() != snapshot.identityDigest) return false
-            ledger.stageInitialAttempt(identity, result, System.currentTimeMillis())
+            ledger.stageInitialAttempt(identity, result, now)
         }
         val staged = transition == LedgerTransition.APPLIED ||
             transition == LedgerTransition.ALREADY_APPLIED
-        return staged && bindLedgerPending(
-            requestId, prefs
-        )
+        return staged && ledger.matchesSavedResult(requestId, result) &&
+            bindLedgerPending(requestId, prefs)
     }
 
     private fun bindLedgerPending(
