@@ -40,6 +40,22 @@ internal fun isCapturedAttemptGenerationCurrent(
  * A prepared context result may reconcile only against the exact source generation
  * or its single staged successor. Any dispatch/terminal state is irreversible.
  */
+internal fun isPreparedContextProvenanceValid(
+    preparedRequestId: String?,
+    expectedRequestId: String,
+    preparedIdentityDigest: String?,
+    expectedIdentityDigest: String,
+    preparedSourceGeneration: Int,
+    preparedResult: String,
+    preparedResultDigest: String?,
+    preparedResultBytes: Int
+): Boolean =
+    preparedRequestId == expectedRequestId &&
+        preparedIdentityDigest == expectedIdentityDigest &&
+        preparedSourceGeneration >= -1 &&
+        preparedResultDigest == sha256Utf8Hex(preparedResult) &&
+        preparedResultBytes == preparedResult.toByteArray(Charsets.UTF_8).size
+
 internal fun isPreparedContextAttemptEligible(
     rootState: OperationRootState,
     attemptState: SendAttemptState?,
