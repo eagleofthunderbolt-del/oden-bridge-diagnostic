@@ -55,7 +55,7 @@ internal data class OperationIdentity(
             }
             OperationOrigin.HEARTBEAT ->
                 operationType == "HEARTBEAT" && toolName == "HEARTBEAT" &&
-                    targetId == null && semanticReference == null
+                    targetId == null && semanticReference?.matches(HEARTBEAT_REFERENCE_PATTERN) == true
             OperationOrigin.CONTEXT_HANDOFF ->
                 operationType == "CONTEXT_RESUME" && toolName == "CONTEXT_RESUME" &&
                     targetId == null && !semanticReference.isNullOrBlank()
@@ -86,6 +86,7 @@ internal data class OperationIdentity(
         const val MAX_REFERENCE_BYTES = 512
         val REQUEST_ID_PATTERN = Regex("[A-Za-z0-9_-]{1,64}")
         val STABLE_TOKEN_PATTERN = Regex("[A-Z0-9_]{1,40}")
+        val HEARTBEAT_REFERENCE_PATTERN = Regex("due-slot:[0-9]{1,20}")
         val DOMAIN_SEPARATOR = "ODIN_OPERATION_IDENTITY".toByteArray(Charsets.US_ASCII)
     }
 }
@@ -100,3 +101,9 @@ internal fun DataOutputStream.writeNullableUtf8(value: String?) {
     writeBoolean(value != null)
     if (value != null) writeUtf8(value)
 }
+
+
+internal fun sha256Utf8Hex(value: String): String =
+    MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8))
+        .joinToString(separator = "") { byte -> "%02x".format(byte.toInt() and 0xff) }
