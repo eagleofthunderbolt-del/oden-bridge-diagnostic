@@ -289,6 +289,11 @@ class MainActivity : Activity() {
                     refreshDiagnostics()
                     return@setPositiveButton
                 }
+                // The ledger is authoritative. This preference is only a UI projection;
+                // service startup/receiver reconciliation clears the stale pending slot.
+                prefs.edit().putString(
+                    "pending_action_verification_state", "USER_ATTESTED_DELIVERY"
+                ).commit()
                 if (pendingTool == "HEARTBEAT") {
                     val now = System.currentTimeMillis()
                     prefs.edit()
