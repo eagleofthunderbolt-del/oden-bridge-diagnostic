@@ -128,7 +128,7 @@ class OperationLedgerTest {
 
     @Test
     fun updaterPostInstallChildAcceptsExplicitlyUserAttestedParent() {
-        val ledger = newLedger("ledger_updater_user_attested_parent.db")
+        val ledger = newLedger("ledger_updater_user_attested_parent.db", maxUnresolved = 1)
         val parent = identity("update-user-parent", "UPDATE_SELF")
         val parentResult = "ODIN_RESULT id=update-user-parent tool=UPDATE_SELF"
         stageAndBegin(ledger, parent, parentResult, 100L)
