@@ -189,6 +189,33 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 }
             }
         }
+        val inFlightUpdaterId = prefs.getString("updater_request_id", null)
+        if (legacyPending == null &&
+            prefs.getString("updater_phase", "") == "CHECKING_RELEASE" &&
+            !prefs.getBoolean("updater_initial_report_pending", false) &&
+            !inFlightUpdaterId.isNullOrBlank()
+        ) {
+            val updaterIdentity = markerOperationIdentity(inFlightUpdaterId, "UPDATE_SELF")
+            if (updaterIdentity == null) {
+                recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                    "reason=IN_FLIGHT_UPDATER_IDENTITY_INVALID")
+                ledger.close()
+                return
+            }
+            val admission = ledger.reserveOperation(updaterIdentity, System.currentTimeMillis())
+            val updaterRoot = ledger.snapshot(inFlightUpdaterId)
+            if ((admission != LedgerAdmission.CREATED && admission != LedgerAdmission.ALREADY_EXISTS) ||
+                updaterRoot == null ||
+                updaterRoot.identityDigest != updaterIdentity.digestHex() ||
+                (updaterRoot.rootState != OperationRootState.RESERVED &&
+                    updaterRoot.rootState != OperationRootState.ACTIVE)
+            ) {
+                recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                    "reason=IN_FLIGHT_UPDATER_RESERVATION_FAILED outcome=" + admission.name)
+                ledger.close()
+                return
+            }
+        }
         if (legacyPending != null && legacyPending.stage != "WAITING_NEW_CHAT" &&
             legacyPending.stage != "SEND_ATTEMPTED"
         ) {
