@@ -266,6 +266,11 @@ class MainActivity : Activity() {
                 }
                 val ledger = try { OperationLedger(applicationContext) } catch (_: Exception) { null }
                 val snapshot = ledger?.snapshot(requestId)
+                if (ledger == null || !ledger.matchesSavedResult(requestId, result)) {
+                    ledger?.close()
+                    Toast.makeText(this, "Archived result does not match the permanent ledger digest. Its copy was kept.", Toast.LENGTH_LONG).show()
+                    return@setNeutralButton
+                }
                 val acknowledgement = when (snapshot?.rootState) {
                     OperationRootState.UNKNOWN_ACKNOWLEDGED -> LedgerTransition.ALREADY_APPLIED
                     OperationRootState.QUARANTINED_UNKNOWN -> ledger.acknowledgeUnknown(
