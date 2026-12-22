@@ -177,6 +177,37 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 ledger.close()
                 return
             }
+            when (snapshot.rootState) {
+                OperationRootState.VERIFIED_TERMINAL,
+                OperationRootState.QUARANTINED_UNKNOWN,
+                OperationRootState.REJECTED_TERMINAL -> {
+                    // A crash may occur after the terminal ledger commit but before
+                    // SharedPreferences cleanup. The permanent root wins.
+                    clearPendingAction()
+                    recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_TERMINAL_RECONCILED", "",
+                        "id=" + legacyPending.requestId + " state=" + snapshot.rootState.name +
+                            " stale_pending_slot_cleared=true")
+                }
+                OperationRootState.ACTIVE -> {
+                    if (snapshot.attemptState == SendAttemptState.DISPATCH_INTENT &&
+                        legacyPending.stage != "SEND_ATTEMPTED"
+                    ) {
+                        val recoveredAt = System.currentTimeMillis()
+                        val recovered = prefs.edit()
+                            .putString("pending_action_stage", "SEND_ATTEMPTED")
+                            .putLong("pending_action_submit_time", recoveredAt)
+                            .putString("pending_action_verification_state", "UNCERTAIN")
+                            .commit()
+                        if (!recovered) {
+                            recordEvent(recoveredAt, "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                                "reason=DISPATCH_INTENT_RECONCILIATION_FAILED")
+                            ledger.close()
+                            return
+                        }
+                    }
+                }
+                OperationRootState.RESERVED -> Unit
+            }
         }
         operationLedger = ledger
         operationLedgerReady = true
