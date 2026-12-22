@@ -2345,6 +2345,21 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 "id=" + id + " reason=DISPATCH_PREFERENCE_COMMIT_FAILED click_invoked=false ledger_intent_committed=true")
             return
         }
+        // Final post-commit fence: if any preference/binding changed after the
+        // SQLite dispatch intent, do not invoke the click. The durable intent stays
+        // unresolved and therefore cannot be replayed.
+        if (prefs.getString("pending_action_id", null) != id ||
+            prefs.getString("pending_action_result", null) != result ||
+            prefs.getString("pending_action_stage", null) != "SEND_ATTEMPTED" ||
+            prefs.getString("pending_action_identity_digest", null) != identityDigest ||
+            prefs.getInt("pending_action_attempt_generation", -1) != generation ||
+            prefs.getBoolean(KEY_MONITORING_PAUSED, false)
+        ) {
+            candidates.forEach { it.first.recycle() }
+            recordEvent(dispatchIntentAt, "ACTION_SEND_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + id + " reason=POST_COMMIT_FENCE_CHANGED click_invoked=false")
+            return
+        }
 
         var clickException = false
         val click = try {
