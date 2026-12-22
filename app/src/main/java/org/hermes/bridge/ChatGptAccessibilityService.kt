@@ -468,6 +468,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             }
             when (snapshot.rootState) {
                 OperationRootState.VERIFIED_TERMINAL,
+                OperationRootState.USER_ATTESTED_DELIVERY,
                 OperationRootState.UNKNOWN_ACKNOWLEDGED,
                 OperationRootState.REJECTED_TERMINAL -> {
                     clearPendingAction()
@@ -789,11 +790,23 @@ class ChatGptAccessibilityService : AccessibilityService() {
     private fun retryQuarantinedPayloadArchive() {
         if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        if (prefs.getString("pending_action_stage", null) != "QUARANTINED_UNKNOWN") return
+        val stage = prefs.getString("pending_action_stage", null)
         val requestId = prefs.getString("pending_action_id", null) ?: return
         val result = prefs.getString("pending_action_result", null) ?: return
         val ledger = operationLedger ?: return
         val snapshot = ledger.snapshot(requestId) ?: return
+        if (stage == "SEND_ATTEMPTED" &&
+            prefs.getString("pending_action_verification_state", null) == "AWAITING_USER_CONFIRMATION" &&
+            snapshot.rootState == OperationRootState.USER_ATTESTED_DELIVERY &&
+            ledger.matchesSavedResult(requestId, result)
+        ) {
+            clearPendingAction()
+            recordEvent(System.currentTimeMillis(), "ACTION_USER_ATTESTED_DELIVERY_RECONCILED",
+                CHATGPT_PACKAGE, "id=" + requestId +
+                    " attestation_recorded=true active_slot_cleared=true")
+            return
+        }
+        if (stage != "QUARANTINED_UNKNOWN") return
         if (snapshot.rootState == OperationRootState.UNKNOWN_ACKNOWLEDGED) {
             clearPendingAction()
             recordEvent(System.currentTimeMillis(), "ACTION_QUARANTINE_ACKNOWLEDGED", CHATGPT_PACKAGE,
