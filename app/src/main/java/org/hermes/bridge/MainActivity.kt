@@ -335,10 +335,13 @@ class MainActivity : Activity() {
             !activeId.isNullOrBlank() && !activeResult.isNullOrBlank() &&
             archivedActiveResult != activeResult
         val labels = archived.map { item ->
-            item.requestId + (if (item.result == null) " · INDEXED PAYLOAD MISSING" else
-                " · " + item.byteLength + " bytes" +
+            item.requestId + when {
+                item.result == null -> " · INDEXED PAYLOAD MISSING"
+                !item.integrityValid -> " · ARCHIVE INTEGRITY METADATA MISMATCH"
+                else -> " · " + item.byteLength + " bytes" +
                     (if (item.exported) " · copied" else " · not copied") +
-                    (if (item.acknowledged) " · acknowledged" else ""))
+                    (if (item.acknowledged) " · acknowledged" else "")
+            }
         }.toMutableList()
         if (activeIsUnknown) {
             labels.add(0, activeId + " · active recovery copy · not archived yet")
@@ -389,10 +392,19 @@ class MainActivity : Activity() {
         val validRoot = snapshot?.rootState == OperationRootState.QUARANTINED_UNKNOWN ||
             snapshot?.rootState == OperationRootState.UNKNOWN_ACKNOWLEDGED
         val exactPayload = validRoot && ledger.matchesSavedResult(requestId, result)
+        val expectedDigest = snapshot?.resultDigest
+        val expectedBytes = snapshot?.resultBytes
         ledger.close()
         if (!exactPayload) {
             if (archived) showQuarantinedArchiveIntegrityFailure(requestId, result)
             else Toast.makeText(this, "Active recovery bytes do not match the permanent ledger. Nothing was copied or deleted.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (archived && (expectedDigest == null || expectedBytes == null ||
+                !store.bindExpectedLedgerResult(requestId, expectedDigest, expectedBytes)
+            )
+        ) {
+            Toast.makeText(this, "Archive metadata could not be bound to the exact ledger result. The payload was not displayed or copied.", Toast.LENGTH_LONG).show()
             return
         }
         val builder = AlertDialog.Builder(this)
