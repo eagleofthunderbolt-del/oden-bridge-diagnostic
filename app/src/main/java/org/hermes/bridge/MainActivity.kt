@@ -208,7 +208,8 @@ class MainActivity : Activity() {
             !activeId.isNullOrBlank() && !activeResult.isNullOrBlank() && store.read(activeId) == null
         val labels = archived.map { item ->
             item.requestId + " · " + item.byteLength + " bytes" +
-                if (item.exported) " · copied" else " · not copied"
+                (if (item.exported) " · copied" else " · not copied") +
+                (if (item.acknowledged) " · acknowledged" else "")
         }.toMutableList()
         if (activeIsUnknown) {
             labels.add(0, activeId + " · active recovery copy · not archived yet")
@@ -270,6 +271,8 @@ class MainActivity : Activity() {
                     acknowledgement != LedgerTransition.ALREADY_APPLIED
                 ) {
                     Toast.makeText(this, "Could not acknowledge this unknown operation. Its copy was kept.", Toast.LENGTH_LONG).show()
+                } else if (!store.markAcknowledged(requestId)) {
+                    Toast.makeText(this, "Acknowledgement could not be saved with the archived copy. It was kept.", Toast.LENGTH_LONG).show()
                 } else if (!store.deleteAfterExport(requestId)) {
                     Toast.makeText(this, "Copy the result before deleting its archived copy.", Toast.LENGTH_LONG).show()
                 } else {
