@@ -289,6 +289,64 @@ class OperationLedgerTest {
     }
 
     @Test
+    fun duplicateLegacyQuarantineIdsPersistentlyBlockMigration() {
+        val name = "ledger_duplicate_quarantine.db"
+        val ledger = newLedgerWithoutBootstrap(name)
+        val line = "100|duplicate-id|DEVICE_TIME|SEND_ATTEMPTED|0|90|UNKNOWN_NOT_REPLAYED"
+        assertFalse(ledger.bootstrapLegacyState("$line\n$line", "", null, 200L))
+        ledger.close()
+
+        val reopened = OperationLedger(context, name)
+        databaseNames += name
+        assertFalse(reopened.bootstrapLegacyState("", "", null, 201L))
+        assertEquals(
+            LedgerAdmission.MIGRATION_BLOCKED,
+            reopened.reserveOperation(identity("new-after-duplicate"), 202L)
+        )
+        reopened.close()
+    }
+
+    @Test
+    fun duplicateLegacyProcessedIdsPersistentlyBlockMigration() {
+        val name = "ledger_duplicate_processed.db"
+        val ledger = newLedgerWithoutBootstrap(name)
+        assertFalse(ledger.bootstrapLegacyState("", "done-id,done-id", null, 200L))
+        ledger.close()
+
+        val reopened = OperationLedger(context, name)
+        databaseNames += name
+        assertFalse(reopened.bootstrapLegacyState("", "", null, 201L))
+        assertEquals(
+            LedgerAdmission.MIGRATION_BLOCKED,
+            reopened.reserveOperation(identity("new-after-duplicate"), 202L)
+        )
+        reopened.close()
+    }
+
+    @Test
+    fun crossListAndActivePendingIdentityCollisionsBlockMigration() {
+        val crossList = newLedgerWithoutBootstrap("ledger_cross_list_collision.db")
+        val line = "100|same-id|DEVICE_TIME|SEND_ATTEMPTED|0|90|UNKNOWN_NOT_REPLAYED"
+        assertFalse(crossList.bootstrapLegacyState(line, "same-id", null, 200L))
+        assertEquals(
+            LedgerAdmission.MIGRATION_BLOCKED,
+            crossList.reserveOperation(identity("another-id"), 201L)
+        )
+
+        val activeCollision = newLedgerWithoutBootstrap("ledger_active_collision.db")
+        assertFalse(activeCollision.bootstrapLegacyState(
+            line,
+            "",
+            LegacyPendingOperation("same-id", "DEVICE_TIME", "SEND_ATTEMPTED", "ODIN_RESULT id=same-id"),
+            300L
+        ))
+        assertEquals(
+            LedgerAdmission.MIGRATION_BLOCKED,
+            activeCollision.reserveOperation(identity("another-id"), 301L)
+        )
+    }
+
+    @Test
     fun legacyStagedDraftCanOnlyResumeSameAttemptGeneration() {
         val ledger = newLedgerWithoutBootstrap("ledger_legacy_pending.db")
         val result = "ODIN_RESULT id=legacy-active tool=DEVICE_TIME"
