@@ -814,10 +814,14 @@ class ChatGptAccessibilityService : AccessibilityService() {
             snapshot.rootState == OperationRootState.USER_ATTESTED_DELIVERY &&
             ledger.matchesSavedResult(requestId, result)
         ) {
+            val completedTool = prefs.getString("pending_action_tool", "")
             clearPendingAction()
             recordEvent(System.currentTimeMillis(), "ACTION_USER_ATTESTED_DELIVERY_RECONCILED",
                 CHATGPT_PACKAGE, "id=" + requestId +
                     " attestation_recorded=true active_slot_cleared=true")
+            if (completedTool == "HEARTBEAT" &&
+                prefs.getBoolean("heartbeat_enabled", false)
+            ) scheduleHeartbeatCheck(1000L)
             return
         }
         if (stage != "QUARANTINED_UNKNOWN") return
