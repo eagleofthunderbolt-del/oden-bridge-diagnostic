@@ -36,6 +36,10 @@ class ChatGptAccessibilityService : AccessibilityService() {
     private var heartbeatSettingReceiverRegistered = false
     private val heartbeatSettingReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == ACTION_QUARANTINE_ARCHIVE_CHANGED) {
+                retryQuarantinedPayloadArchive()
+                return
+            }
             val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             val enabled = prefs.getBoolean("heartbeat_enabled", false)
             if (enabled && !prefs.getBoolean(KEY_MONITORING_PAUSED, false)) {
@@ -473,7 +477,10 @@ class ChatGptAccessibilityService : AccessibilityService() {
         operationLedger = ledger
         operationLedgerReady = true
         if (!heartbeatSettingReceiverRegistered) {
-            registerReceiver(heartbeatSettingReceiver, IntentFilter(ACTION_HEARTBEAT_SETTING_CHANGED))
+            val receiverFilter = IntentFilter(ACTION_HEARTBEAT_SETTING_CHANGED).apply {
+                addAction(ACTION_QUARANTINE_ARCHIVE_CHANGED)
+            }
+            registerReceiver(heartbeatSettingReceiver, receiverFilter)
             heartbeatSettingReceiverRegistered = true
         }
         heartbeatRunnable?.let(mainHandler::removeCallbacks)
@@ -838,6 +845,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         // Pausing stops all diagnostic processing and event-history collection.
         if (prefs.getBoolean(KEY_MONITORING_PAUSED, false)) return
+        retryQuarantinedPayloadArchive()
 
         UpdateManager.resumeWaitingInstall(applicationContext)?.let { installStatus ->
             prefs.edit().putString("updater_status", installStatus).apply()
