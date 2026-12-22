@@ -3191,7 +3191,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
     companion object {
         private const val ACCESSIBILITY_BATCH_DELAY_MS = 180L
         internal const val HEARTBEAT_INTERVAL_MS = 10L * 60L * 1000L
-        private const val UNCERTAIN_ACTION_TTL_MS = 10L * 60L * 1000L
+        internal const val UNCERTAIN_ACTION_TTL_MS = 10L * 60L * 1000L
         private const val MAX_QUARANTINED_ACTIONS = 20
         private const val CONTEXT_HANDOFF_RETRY_DELAY_MS = 2000L
         private const val MAX_CONTEXT_HANDOFF_RETRIES = 20
