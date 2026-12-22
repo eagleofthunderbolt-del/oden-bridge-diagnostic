@@ -194,6 +194,12 @@ internal class OperationLedger(
             legacyQuarantine += Triple(fields[1], fields[2].take(40), fields[3].take(40))
         }
 
+        if (quarantineHistory.toByteArray(Charsets.UTF_8).size > MAX_LEGACY_HISTORY_BYTES ||
+            processedIds.toByteArray(Charsets.UTF_8).size > MAX_LEGACY_HISTORY_BYTES
+        ) {
+            setMigrationBlocked(db, "LEGACY_HISTORY_BYTE_LIMIT_EXCEEDED", now)
+            return false
+        }
         val processedTokens = processedIds.split(',')
             .map { it.trim() }
             .filter { it.isNotEmpty() }
@@ -201,13 +207,19 @@ internal class OperationLedger(
             setMigrationBlocked(db, "DUPLICATE_LEGACY_PROCESSED_ID", now)
             return false
         }
-        val legacyProcessed = processedTokens.filter { it !in protectedProcessedIds }
-        if (legacyProcessed.any { !REQUEST_ID_PATTERN.matches(it) }) {
+        if (processedTokens.any { !REQUEST_ID_PATTERN.matches(it) }) {
             setMigrationBlocked(db, "MALFORMED_PROCESSED_ID_LIST", now)
             return false
         }
+        val quarantineIds = legacyQuarantine.map { it.first }.toSet()
+        if (processedTokens.any { it in quarantineIds }) {
+            setMigrationBlocked(db, "LEGACY_PROCESSED_ID_CONFLICT", now)
+            return false
+        }
+        val legacyProcessed = processedTokens.filter { it !in protectedProcessedIds }
         if (pending != null && (!REQUEST_ID_PATTERN.matches(pending.requestId) ||
                 !CALLBACK_TOKEN_PATTERN.matches(pending.toolName) || pending.result.isBlank() ||
+                pending.result.toByteArray(Charsets.UTF_8).size > MAX_RESULT_BYTES ||
                 pending.stage !in LEGACY_PENDING_STAGES)
         ) {
             setMigrationBlocked(db, "MALFORMED_ACTIVE_PENDING_OPERATION", now)
@@ -396,8 +408,9 @@ internal class OperationLedger(
             return LedgerTransition.STORAGE_ERROR
         }
         val digest = identity.digestHex()
-        val resultDigest = sha256(result)
         val resultBytes = result.toByteArray(Charsets.UTF_8).size
+        if (resultBytes > MAX_RESULT_BYTES) return LedgerTransition.REJECTED
+        val resultDigest = sha256(result)
         return try {
             db.beginTransaction()
             if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) {
@@ -544,8 +557,9 @@ internal class OperationLedger(
         } catch (_: Exception) {
             return LedgerTransition.STORAGE_ERROR to null
         }
-        val newDigest = sha256(newResult)
         val newBytes = newResult.toByteArray(Charsets.UTF_8).size
+        if (newBytes > MAX_RESULT_BYTES) return LedgerTransition.REJECTED to null
+        val newDigest = sha256(newResult)
         return try {
             db.beginTransaction()
             if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) {
@@ -636,8 +650,9 @@ internal class OperationLedger(
         } catch (_: Exception) {
             return LedgerTransition.STORAGE_ERROR
         }
-        val resultDigest = sha256(result)
         val resultBytes = result.toByteArray(Charsets.UTF_8).size
+        if (resultBytes > MAX_RESULT_BYTES) return LedgerTransition.REJECTED
+        val resultDigest = sha256(result)
         return try {
             db.beginTransaction()
             if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) {
@@ -1112,6 +1127,8 @@ internal class OperationLedger(
         private const val MAX_PERMANENT_IDENTITIES = 4096
         private const val MAX_IDENTITY_BYTES = 1_048_576L
         private const val MAX_UNRESOLVED_ROOTS = 64
+        private const val MAX_RESULT_BYTES = 32_768
+        private const val MAX_LEGACY_HISTORY_BYTES = 65_536
         private const val IDENTITY_ROW_OVERHEAD_BYTES = 96
         private val REQUEST_ID_PATTERN = Regex("[A-Za-z0-9_-]{1,64}")
         private val CALLBACK_TOKEN_PATTERN = Regex("[A-Z0-9_]{1,40}")
