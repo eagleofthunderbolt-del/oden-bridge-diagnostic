@@ -137,21 +137,41 @@ class ChatGptAccessibilityService : AccessibilityService() {
         }
         if (legacyPending != null) {
             val snapshot = ledger.snapshot(legacyPending.requestId)
-            if (snapshot == null || !ledger.matchesSavedResult(
-                    legacyPending.requestId, legacyPending.result
-                )
-            ) {
+            val unstagedHandoff = legacyPending.stage == "WAITING_NEW_CHAT" &&
+                snapshot?.rootState == OperationRootState.RESERVED &&
+                snapshot.attemptGeneration == null
+            val expectedIdentity = when (legacyPending.toolName) {
+                "HEARTBEAT" -> heartbeatOperationIdentity(legacyPending.requestId)
+                "CONTEXT_RESUME" -> {
+                    val reference = prefs.getString("pending_action_semantic_reference", null)
+                    if (reference.isNullOrBlank()) null else runCatching {
+                        OperationIdentity(
+                            requestId = legacyPending.requestId,
+                            origin = OperationOrigin.CONTEXT_HANDOFF,
+                            operationType = "CONTEXT_RESUME",
+                            toolName = "CONTEXT_RESUME",
+                            semanticReference = reference
+                        )
+                    }.getOrNull()
+                }
+                else -> markerOperationIdentity(legacyPending.requestId, legacyPending.toolName)
+            }
+            val identityMatches = snapshot?.identityDigest == "LEGACY_UNVERIFIED" ||
+                (expectedIdentity != null && snapshot?.identityDigest == expectedIdentity.digestHex())
+            val savedResultMatches = unstagedHandoff ||
+                ledger.matchesSavedResult(legacyPending.requestId, legacyPending.result)
+            if (snapshot == null || !identityMatches || !savedResultMatches) {
                 recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
                     "reason=ACTIVE_PENDING_LEDGER_MISMATCH")
                 ledger.close()
                 return
             }
+            val bindingEditor = prefs.edit()
+                .putString("pending_action_identity_digest", snapshot.identityDigest)
             val generation = snapshot.attemptGeneration
-            if (generation == null || !prefs.edit()
-                    .putString("pending_action_identity_digest", snapshot.identityDigest)
-                    .putInt("pending_action_attempt_generation", generation)
-                    .commit()
-            ) {
+            if (generation != null) bindingEditor.putInt("pending_action_attempt_generation", generation)
+            else bindingEditor.remove("pending_action_attempt_generation")
+            if (!bindingEditor.commit()) {
                 recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
                     "reason=ACTIVE_PENDING_LEDGER_BINDING_PERSIST_FAILED")
                 ledger.close()
