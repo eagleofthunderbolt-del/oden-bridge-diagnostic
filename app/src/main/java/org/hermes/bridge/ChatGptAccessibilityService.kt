@@ -1500,7 +1500,8 @@ class ChatGptAccessibilityService : AccessibilityService() {
     private fun queueUpdaterResult(requestId: String, result: String) {
         if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        val isPostUpdateReport = result.contains("tool=UPDATE_SELF_POST")
+        val isPostUpdateReport = result.lineSequence().firstOrNull()
+            ?.startsWith("ODIN_RESULT id=$requestId tool=UPDATE_SELF_POST") == true
         val identity = if (isPostUpdateReport) {
             val parentId = prefs.getString("updater_post_update_parent_id", null)
                 ?: requestId.removeSuffix("_post")
