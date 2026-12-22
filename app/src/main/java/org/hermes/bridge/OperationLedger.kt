@@ -198,13 +198,26 @@ internal class OperationLedger(
         }
 
         val legacyIds = HashSet<String>()
-        legacyQuarantine.forEach { legacyIds += it.first }
-        legacyProcessed.forEach { legacyIds += it }
+        for ((id, _, _) in legacyQuarantine) {
+            if (!legacyIds.add(id)) {
+                setMigrationBlocked(db, "DUPLICATE_LEGACY_QUARANTINE_ID", now)
+                return false
+            }
+        }
+        for (id in legacyProcessed) {
+            if (!legacyIds.add(id)) {
+                setMigrationBlocked(db, "LEGACY_PROCESSED_ID_CONFLICT", now)
+                return false
+            }
+        }
         if (pending != null && !legacyIds.add(pending.requestId)) {
             setMigrationBlocked(db, "ACTIVE_PENDING_ID_CONFLICTS_WITH_LEGACY_HISTORY", now)
             return false
         }
-        if (legacyIds.size > maxPermanentIdentities) {
+        val legacyBytes = legacyQuarantine.sumOf { identityByteCount(it.first, it.second) } +
+            legacyProcessed.sumOf { identityByteCount(it, "LEGACY") } +
+            (pending?.let { identityByteCount(it.requestId, it.toolName) } ?: 0)
+        if (legacyIds.size > maxPermanentIdentities || legacyBytes > maxIdentityBytes) {
             setMigrationBlocked(db, "LEGACY_IDENTITY_CAPACITY_EXCEEDED", now)
             return false
         }
@@ -374,10 +387,35 @@ internal class OperationLedger(
 
             val existingAttempt = readAttempt(db, identity.requestId, 1)
             if (existingAttempt != null) {
-                db.setTransactionSuccessful()
-                return if (existingAttempt.state == SendAttemptState.STAGED_NOT_DISPATCHED &&
+                if (existingAttempt.state == SendAttemptState.STAGED_NOT_DISPATCHED &&
                     existingAttempt.resultDigest == resultDigest
-                ) LedgerTransition.ALREADY_APPLIED else LedgerTransition.REJECTED
+                ) {
+                    db.setTransactionSuccessful()
+                    return LedgerTransition.ALREADY_APPLIED
+                }
+                if (existingAttempt.state != SendAttemptState.AUTHORIZED_NOT_STAGED ||
+                    existingAttempt.resultDigest != resultDigest
+                ) return LedgerTransition.REJECTED
+                val staged = ContentValues().apply {
+                    put("state", SendAttemptState.STAGED_NOT_DISPATCHED.name)
+                    put("updated_at", now)
+                }
+                db.update(
+                    TABLE_ATTEMPTS, staged,
+                    "request_id=? AND generation=? AND state=? AND result_digest=?",
+                    arrayOf(
+                        identity.requestId, "1", SendAttemptState.AUTHORIZED_NOT_STAGED.name, resultDigest
+                    )
+                )
+                val active = ContentValues().apply {
+                    put("state", OperationRootState.ACTIVE.name)
+                    put("result_digest", resultDigest)
+                    put("result_bytes", resultBytes)
+                    put("updated_at", now)
+                }
+                db.update(TABLE_OPERATIONS, active, "request_id=?", arrayOf(identity.requestId))
+                db.setTransactionSuccessful()
+                return LedgerTransition.APPLIED
             }
 
             val values = ContentValues().apply {
@@ -401,6 +439,58 @@ internal class OperationLedger(
                 "request_id=? AND identity_digest=? AND state IN (?,?)",
                 arrayOf(identity.requestId, digest, OperationRootState.RESERVED.name, OperationRootState.ACTIVE.name)
             )
+            db.setTransactionSuccessful()
+            LedgerTransition.APPLIED
+        } catch (_: Exception) {
+            LedgerTransition.STORAGE_ERROR
+        } finally {
+            if (db.inTransaction()) db.endTransaction()
+        }
+    }
+
+    @Synchronized
+    fun stageLegacyAttempt(
+        requestId: String,
+        result: String,
+        now: Long
+    ): LedgerTransition {
+        val db = try {
+            writableDatabase
+        } catch (_: Exception) {
+            return LedgerTransition.STORAGE_ERROR
+        }
+        val digest = sha256(result)
+        val bytes = result.toByteArray(Charsets.UTF_8).size
+        return try {
+            db.beginTransaction()
+            if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) {
+                return LedgerTransition.REJECTED
+            }
+            val root = readRoot(db, requestId) ?: return LedgerTransition.REJECTED
+            if (root.identityDigest != LEGACY_UNVERIFIED_DIGEST ||
+                (root.state != OperationRootState.RESERVED && root.state != OperationRootState.ACTIVE)
+            ) return LedgerTransition.REJECTED
+            val attempt = readAttempt(db, requestId, 1) ?: return LedgerTransition.REJECTED
+            if (attempt.resultDigest != digest || attempt.resultBytes != bytes) return LedgerTransition.IDENTITY_CONFLICT
+            if (attempt.state == SendAttemptState.STAGED_NOT_DISPATCHED) {
+                db.setTransactionSuccessful()
+                return LedgerTransition.ALREADY_APPLIED
+            }
+            if (attempt.state != SendAttemptState.AUTHORIZED_NOT_STAGED) return LedgerTransition.REJECTED
+            val attemptUpdate = ContentValues().apply {
+                put("state", SendAttemptState.STAGED_NOT_DISPATCHED.name)
+                put("updated_at", now)
+            }
+            db.update(
+                TABLE_ATTEMPTS, attemptUpdate,
+                "request_id=? AND generation=? AND state=?",
+                arrayOf(requestId, "1", SendAttemptState.AUTHORIZED_NOT_STAGED.name)
+            )
+            val rootUpdate = ContentValues().apply {
+                put("state", OperationRootState.ACTIVE.name)
+                put("updated_at", now)
+            }
+            db.update(TABLE_OPERATIONS, rootUpdate, "request_id=?", arrayOf(requestId))
             db.setTransactionSuccessful()
             LedgerTransition.APPLIED
         } catch (_: Exception) {
