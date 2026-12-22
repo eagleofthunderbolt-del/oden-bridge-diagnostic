@@ -1519,7 +1519,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 append(snapshot)
             }
             val identity = contextResumeOperationIdentity(requestId, snapshot)
-            if (!reserveLedgerOperation(identity)) {
+            if (!reserveAndStageLedgerOperation(identity, continuation)) {
                 recordEvent(System.currentTimeMillis(), "CONTEXT_RESUME_BLOCKED", CHATGPT_PACKAGE,
                     "id=" + requestId + " reason=LEDGER_ADMISSION_DENIED")
                 return
@@ -1554,20 +1554,21 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 Regex.escape(oldActionId)).containsMatchIn(captured)) return
         if (captured.contains("continue in a new chat", ignoreCase = true)) return
 
-        val continuationDraft = if (tool == "CONTEXT_RESUME") {
-            result
-        } else {
-            val snapshotBudget = (12000 - result.length - 600).coerceAtLeast(0)
-            val snapshot = prefs.getString("context_handoff_snapshot", "").orEmpty().takeLast(snapshotBudget)
-            buildString {
-                append("resume-odin\n\n")
-                append("The previous ChatGPT conversation reached its context limit. Continue the user's active task using this partial snapshot of the visible conversation. Older messages may be missing.\n\n")
-                append("ODIN_CONTEXT_SNAPSHOT\n")
-                append(snapshot)
-                append("\n\nPending Odin operation result:\n")
-                append(result)
+        val continuationDraft = prefs.getString("context_handoff_prepared_result", null)
+            ?: if (tool == "CONTEXT_RESUME") {
+                result
+            } else {
+                val snapshotBudget = (12000 - result.length - 600).coerceAtLeast(0)
+                val snapshot = prefs.getString("context_handoff_snapshot", "").orEmpty().takeLast(snapshotBudget)
+                buildString {
+                    append("resume-odin\\n\\n")
+                    append("The previous ChatGPT conversation reached its context limit. Continue the user's active task using this partial snapshot of the visible conversation. Older messages may be missing.\\n\\n")
+                    append("ODIN_CONTEXT_SNAPSHOT\\n")
+                    append(snapshot)
+                    append("\\n\\nPending Odin operation result:\\n")
+                    append(result)
+                }
             }
-        }
 
         val root = findChatGptRoot() ?: return
         if (root.packageName?.toString() != CHATGPT_PACKAGE) {
@@ -1585,16 +1586,12 @@ class ChatGptAccessibilityService : AccessibilityService() {
             return
         }
 
-        val stagedPreferences = prefs.edit()
-            .putString("pending_action_result", continuationDraft)
-            .putString("pending_action_stage", "SETTING_DRAFT")
-            .putBoolean("context_handoff_pending", false)
-            .remove("context_handoff_snapshot")
-            .remove("context_handoff_old_action_id")
-            .commit()
-        if (!stagedPreferences) {
+        // Persist the prepared bytes before changing the ledger. Startup can
+        // reconcile a crash between the SQLite generation commit and preference
+        // binding without guessing or reconstructing user-visible content.
+        if (!prefs.edit().putString("context_handoff_prepared_result", continuationDraft).commit()) {
             recordEvent(System.currentTimeMillis(), "CONTEXT_HANDOFF_BLOCKED", CHATGPT_PACKAGE,
-                "id=" + id + " reason=PENDING_ENVELOPE_COMMIT_FAILED")
+                "id=" + id + " reason=PREPARED_RESULT_COMMIT_FAILED")
             return
         }
         if (!stagePendingLedgerForSend(id, tool, continuationDraft, prefs)) {
@@ -1602,11 +1599,29 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 "id=" + id + " reason=LEDGER_STAGE_OR_BINDING_FAILED")
             return
         }
-        if (existingDraft.isNotBlank()) {
-            val draftBound = prefs.edit().putString("pending_action_stage", "DRAFT_SET").commit()
-            if (!draftBound) return
+
+        val existingMatches = existingDraft.isNotBlank() &&
+            existingDraft.filterNot { it.isWhitespace() } ==
+                continuationDraft.filterNot { it.isWhitespace() }
+        val stageToPersist = if (existingMatches) "DRAFT_SET" else "SETTING_DRAFT"
+        val stagedPreferences = prefs.edit()
+            .putString("pending_action_result", continuationDraft)
+            .putString("pending_action_stage", stageToPersist)
+            .putBoolean("context_handoff_pending", false)
+            .remove("context_handoff_snapshot")
+            .remove("context_handoff_old_action_id")
+            .remove("context_handoff_prepared_result")
+            .commit()
+        if (!stagedPreferences) {
+            recordEvent(System.currentTimeMillis(), "CONTEXT_HANDOFF_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + id + " reason=PENDING_ENVELOPE_COMMIT_FAILED")
+            return
+        }
+
+        if (existingMatches) {
             recordEvent(System.currentTimeMillis(), "CONTEXT_HANDOFF_DRAFT_RECOVERED", CHATGPT_PACKAGE,
                 "id=" + id + " existing_draft_matches_saved_continuation=true")
+            schedulePendingSend(350L)
             return
         }
 
@@ -1625,13 +1640,17 @@ class ChatGptAccessibilityService : AccessibilityService() {
             freshComposer.recycle()
         }
         if (inserted) {
-            prefs.edit()
-                .putString("pending_action_stage", "DRAFT_SET")
-                .apply()
+            val draftBound = prefs.edit().putString("pending_action_stage", "DRAFT_SET").commit()
+            if (!draftBound) {
+                recordEvent(System.currentTimeMillis(), "CONTEXT_HANDOFF_BLOCKED", CHATGPT_PACKAGE,
+                    "id=" + id + " reason=DRAFT_STAGE_COMMIT_FAILED")
+                return
+            }
             recordEvent(System.currentTimeMillis(), "CONTEXT_HANDOFF_NEW_CHAT_READY", CHATGPT_PACKAGE,
                 "id=" + id + " old_marker_absent=true continuation=resume-odin")
             recordEvent(System.currentTimeMillis(), "ACTION_RESULT_INSERTED", CHATGPT_PACKAGE,
                 "id=" + id + " tool=" + tool + " destination=new_chat continuation=resume-odin")
+            schedulePendingSend(350L)
         } else {
             recordEvent(System.currentTimeMillis(), "CONTEXT_HANDOFF_WAITING", CHATGPT_PACKAGE,
                 "id=" + id + " reason=RESULT_INSERT_FAILED")
