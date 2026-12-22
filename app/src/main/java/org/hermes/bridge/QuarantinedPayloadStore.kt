@@ -13,7 +13,7 @@ internal enum class QuarantineArchiveResult {
 
 internal data class QuarantinedPayload(
     val requestId: String,
-    val result: String,
+    val result: String?,
     val byteLength: Int,
     val exported: Boolean,
     val acknowledged: Boolean
@@ -78,16 +78,15 @@ internal class QuarantinedPayloadStore(
 
     @Synchronized
     fun list(): List<QuarantinedPayload> = try {
-        storedIds().sorted().mapNotNull { id ->
-            preferences.getString(payloadKey(id), null)?.let { result ->
-                QuarantinedPayload(
-                    requestId = id,
-                    result = result,
-                    byteLength = result.toByteArray(Charsets.UTF_8).size,
-                    exported = preferences.getBoolean(exportedKey(id), false),
-                    acknowledged = preferences.getBoolean(acknowledgedKey(id), false)
-                )
-            }
+        storedIds().sorted().map { id ->
+            val result = preferences.getString(payloadKey(id), null)
+            QuarantinedPayload(
+                requestId = id,
+                result = result,
+                byteLength = result?.toByteArray(Charsets.UTF_8)?.size ?: 0,
+                exported = preferences.getBoolean(exportedKey(id), false),
+                acknowledged = preferences.getBoolean(acknowledgedKey(id), false)
+            )
         }
     } catch (_: Exception) {
         emptyList()
@@ -157,6 +156,46 @@ internal class QuarantinedPayloadStore(
             ) {
                 return false
             }
+            val updatedIds = ids.toMutableSet().apply { remove(requestId) }
+            preferences.edit()
+                .remove(payloadKey(requestId))
+                .remove(exportedKey(requestId))
+                .remove(acknowledgedKey(requestId))
+                .putStringSet(KEY_IDS, updatedIds)
+                .commit()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** True when the index is malformed or any indexed payload is missing. */
+    @Synchronized
+    fun hasIntegrityError(): Boolean = try {
+        storedIds().any { preferences.getString(payloadKey(it), null) == null }
+    } catch (_: Exception) {
+        true
+    }
+
+    /**
+     * Compare-and-delete an archive payload that the caller has independently
+     * proven is not the authoritative active result. A null expectedArchive means
+     * the index exists but its payload key is missing. This never touches SQLite.
+     */
+    @Synchronized
+    fun deleteConflictingPayloadIfUnchanged(
+        requestId: String,
+        expectedArchive: String?,
+        activeAuthoritativeResult: String
+    ): Boolean {
+        if (!REQUEST_ID_PATTERN.matches(requestId) ||
+            activeAuthoritativeResult.isBlank() ||
+            expectedArchive == activeAuthoritativeResult
+        ) return false
+        return try {
+            val ids = storedIds()
+            if (requestId !in ids) return false
+            val current = preferences.getString(payloadKey(requestId), null)
+            if (current != expectedArchive || current == activeAuthoritativeResult) return false
             val updatedIds = ids.toMutableSet().apply { remove(requestId) }
             preferences.edit()
                 .remove(payloadKey(requestId))
