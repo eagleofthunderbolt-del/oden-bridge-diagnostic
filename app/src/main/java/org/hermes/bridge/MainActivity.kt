@@ -47,7 +47,7 @@ class MainActivity : Activity() {
         }
         status = TextView(this).apply { textSize = 16f; setPadding(0, 18, 0, 12) }
         val explain = TextView(this).apply {
-            text = "Odin monitors ChatGPT accessibility events but retains only explicit Odin action markers, exact context-handoff controls, and operational metadata needed for verification. Ordinary conversation text and full accessibility-node dumps are not stored. It accepts allowlisted DEVICE_TIME, DEVICE_STATUS, DIAGNOSTICS, and UPDATE_SELF actions, checks that the composer is empty, and returns results to this same conversation. While ChatGPT is generating, Odin waits before processing action markers, switching chats, or sending. Promotional Astra/Pro banners are ignored. For context continuation, Odin never clicks Continue in a new chat, never clears the composer, and never switches conversations automatically. You must choose the new chat yourself; Odin will only restore a saved continuation after it detects the new conversation and an empty composer. Optional heartbeat messages are OFF by default. You can enable or disable them with the Heartbeat button; when enabled, Odin sends one every ten minutes only while ChatGPT is foregrounded, idle, and its composer is empty. Android may delay delivery while the service or app is inactive. Missing or disabled Send controls are retried conservatively while the exact generated draft remains unchanged; uncertain sends are never blindly repeated. Uncertain results are preserved for manual review in the quarantine archive. Copy a result before deleting its archived copy; replay protection remains permanent. It does not run shell commands or access arbitrary files. Network access is limited to explicit update checks. Pause stops monitoring."
+            text = "Odin monitors ChatGPT accessibility events but retains only explicit Odin action markers, exact context-handoff controls, and operational metadata needed for verification. Ordinary conversation text and full accessibility-node dumps are not stored. It accepts allowlisted DEVICE_TIME, DEVICE_STATUS, DIAGNOSTICS, and UPDATE_SELF actions, checks that the composer is empty, and returns results to this same conversation. While ChatGPT is generating, Odin waits before processing action markers, switching chats, or sending. Promotional Astra/Pro banners are ignored. For context continuation, Odin never clicks Continue in a new chat, never clears the composer, and never switches conversations automatically. You must choose the new chat yourself; Odin will only restore a saved continuation after it detects the new conversation and an empty composer. Optional heartbeat messages are OFF by default. You can enable or disable them with the Heartbeat button; when enabled, Odin sends one every ten minutes only while ChatGPT is foregrounded, idle, and its composer is empty. Android may delay delivery while the service or app is inactive. Missing or disabled Send controls are retried conservatively while the exact generated draft remains unchanged; uncertain sends are never blindly repeated. Uncertain results are preserved for manual review in the quarantine archive. Copy a result before deleting its archived copy; replay protection remains permanent. If the archive is full, the active result stays in place and new actions remain blocked until you free space. It does not run shell commands or access arbitrary files. Network access is limited to explicit update checks. Pause stops monitoring."
             textSize = 14f
             setPadding(0, 0, 0, 12)
         }
@@ -341,8 +341,12 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences(ChatGptAccessibilityService.PREFS_NAME, MODE_PRIVATE)
         val enabled = ChatGptAccessibilityService.isEnabled(this)
         val paused = prefs.getBoolean(ChatGptAccessibilityService.KEY_MONITORING_PAUSED, false)
-        val archiveCount = QuarantinedPayloadStore(prefs).list().size
-        quarantineButton.text = "Review uncertain results ($archiveCount)"
+        val payloadStore = QuarantinedPayloadStore(prefs)
+        val archiveCount = payloadStore.list().size
+        val activeId = prefs.getString("pending_action_id", null)
+        val activeUnknown = prefs.getString("pending_action_stage", null) == "QUARANTINED_UNKNOWN" &&
+            !activeId.isNullOrBlank() && payloadStore.read(activeId) == null
+        quarantineButton.text = "Review uncertain results (${archiveCount + if (activeUnknown) 1 else 0})"
         status.text = "Accessibility service: " +
             (if (enabled) "ENABLED in Android settings" else "OFF") +
             " | Monitoring: " + (if (paused) "PAUSED" else "RUNNING") +
