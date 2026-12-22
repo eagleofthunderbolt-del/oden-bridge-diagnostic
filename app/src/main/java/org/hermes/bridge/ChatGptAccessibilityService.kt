@@ -296,6 +296,35 @@ class ChatGptAccessibilityService : AccessibilityService() {
 
             val preparedResult = prefs.getString("context_handoff_prepared_result", null)
             if (!preparedResult.isNullOrBlank()) {
+                val preparedRequestId = prefs.getString("context_handoff_prepared_request_id", null)
+                val preparedIdentityDigest = prefs.getString(
+                    "context_handoff_prepared_identity_digest", null
+                )
+                val preparedSourceGeneration = prefs.getInt(
+                    "context_handoff_prepared_source_generation", Int.MIN_VALUE
+                )
+                val preparedResultDigest = prefs.getString(
+                    "context_handoff_prepared_result_digest", null
+                )
+                val preparedResultBytes = prefs.getInt(
+                    "context_handoff_prepared_result_bytes", -1
+                )
+                val preparedMetadataValid =
+                    preparedRequestId == legacyPending.requestId &&
+                    preparedIdentityDigest == snapshot.identityDigest &&
+                    preparedSourceGeneration != Int.MIN_VALUE &&
+                    preparedResultDigest == sha256Utf8Hex(preparedResult) &&
+                    preparedResultBytes == preparedResult.toByteArray(Charsets.UTF_8).size &&
+                    isPreparedContextAttemptEligible(
+                        snapshot.rootState, snapshot.attemptState,
+                        snapshot.attemptGeneration, preparedSourceGeneration
+                    )
+                if (!preparedMetadataValid) {
+                    recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                        "reason=PREPARED_CONTEXT_PROVENANCE_OR_ATTEMPT_STATE_MISMATCH")
+                    ledger.close()
+                    return
+                }
                 val currentMatches = ledger.matchesSavedResult(
                     legacyPending.requestId, legacyPending.result
                 )
@@ -342,6 +371,9 @@ class ChatGptAccessibilityService : AccessibilityService() {
                     snapshot = ledger.snapshot(legacyPending.requestId)
                     if (snapshot == null || !ledger.matchesSavedResult(
                             legacyPending.requestId, preparedResult
+                        ) || !isPreparedContextAttemptEligible(
+                            snapshot.rootState, snapshot.attemptState,
+                            snapshot.attemptGeneration, preparedSourceGeneration
                         )
                     ) {
                         recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
@@ -359,6 +391,11 @@ class ChatGptAccessibilityService : AccessibilityService() {
                     .remove("context_handoff_snapshot")
                     .remove("context_handoff_old_action_id")
                     .remove("context_handoff_prepared_result")
+                    .remove("context_handoff_prepared_request_id")
+                    .remove("context_handoff_prepared_identity_digest")
+                    .remove("context_handoff_prepared_source_generation")
+                    .remove("context_handoff_prepared_result_digest")
+                    .remove("context_handoff_prepared_result_bytes")
                 if (generation != null) finalized.putInt("pending_action_attempt_generation", generation)
                 else finalized.remove("pending_action_attempt_generation")
                 if (!finalized.commit()) {
