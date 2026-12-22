@@ -250,6 +250,35 @@ class OperationLedgerTest {
     }
 
     @Test
+    fun activeUpdaterAndPendingIdsAreNotMisclassifiedAsProcessed() {
+        val ledger = newLedgerWithoutBootstrap("ledger_legacy_protected_ids.db")
+        assertTrue(ledger.bootstrapLegacyState(
+            "",
+            "updater-active,already-done,pending-active",
+            LegacyPendingOperation(
+                "pending-active",
+                "DEVICE_TIME",
+                "SEND_ATTEMPTED",
+                "ODIN_RESULT id=pending-active"
+            ),
+            100L,
+            protectedProcessedIds = setOf("updater-active", "pending-active")
+        ))
+        assertEquals(
+            LedgerAdmission.CREATED,
+            ledger.reserveOperation(identity("updater-active", "UPDATE_SELF"), 101L)
+        )
+        assertEquals(
+            LedgerAdmission.LEGACY_BLOCKED,
+            ledger.reserveOperation(identity("already-done"), 102L)
+        )
+        assertEquals(
+            SendAttemptState.DISPATCH_INTENT,
+            ledger.snapshot("pending-active")?.attemptState
+        )
+    }
+
+    @Test
     fun malformedLegacyHistoryBlocksAllNewAdmissions() {
         val ledger = newLedgerWithoutBootstrap("ledger_malformed_legacy.db")
         assertFalse(ledger.bootstrapLegacyState("malformed-without-fields", "", null, 100L))
