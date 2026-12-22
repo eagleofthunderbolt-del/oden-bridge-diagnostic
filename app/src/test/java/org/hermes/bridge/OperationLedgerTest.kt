@@ -250,8 +250,8 @@ class OperationLedgerTest {
     }
 
     @Test
-    fun versionOneSqliteLedgerUpgradesNonDestructivelyToVersionTwo() {
-        val name = "ledger_v1_to_v2_migration.db"
+    fun versionOneSqliteLedgerUpgradesNonDestructivelyToVersionThree() {
+        val name = "ledger_v1_to_v3_migration.db"
         context.deleteDatabase(name)
         val file = context.getDatabasePath(name)
         file.parentFile?.mkdirs()
@@ -345,12 +345,12 @@ class OperationLedgerTest {
 
         val upgraded = OperationLedger(context, name)
         val db = upgraded.writableDatabase
-        assertEquals(2, db.version)
+        assertEquals(3, db.version)
         val schemaVersion = db.query(
             "ledger_meta", arrayOf("meta_value"), "meta_key=?",
-            arrayOf("state_schema_version"), null, null, null
+            arrayOf("operation_state_schema_version"), null, null, null
         ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-        assertEquals("2", schemaVersion)
+        assertEquals("3", schemaVersion)
         assertEquals(
             OperationRootState.QUARANTINED_UNKNOWN,
             upgraded.snapshot("migration-root")?.rootState
