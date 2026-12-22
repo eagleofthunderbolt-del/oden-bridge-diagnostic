@@ -1727,8 +1727,15 @@ class ChatGptAccessibilityService : AccessibilityService() {
         // If no tool result was waiting when the context barrier appeared, create
         // a generic continuation job so the new chat still receives resume-odin.
         if (prefs.getString("pending_action_stage", "") != "WAITING_NEW_CHAT") {
-            if (prefs.getString("pending_action_id", null) != null) return
-            val snapshot = prefs.getString("context_handoff_snapshot", "").orEmpty()
+            val existingPendingId = prefs.getString("pending_action_id", null)
+            if (!existingPendingId.isNullOrBlank()) {
+                val existingStage = prefs.getString("pending_action_stage", "")
+                if (existingStage !in setOf("SETTING_DRAFT", "DRAFT_SET", "BLOCKED_USER_DRAFT")) {
+                    // A dispatch-intent operation cannot be transformed into a new-chat retry.
+                    return
+                }
+            } else {
+                val snapshot = prefs.getString("context_handoff_snapshot", "").orEmpty()
             val existingContextRequestId = prefs.getString("context_handoff_request_id", null)
             val requestId = existingContextRequestId ?: ("resume-odin-" + System.currentTimeMillis())
             if (existingContextRequestId == null &&
@@ -1762,6 +1769,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             if (!saved) return
             recordEvent(System.currentTimeMillis(), "CONTEXT_RESUME_QUEUED", CHATGPT_PACKAGE,
                 "id=" + requestId + " snapshot_chars=" + snapshot.length)
+            }
         }
 
         val id = prefs.getString("pending_action_id", null) ?: return
@@ -1999,7 +2007,9 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val id = prefs.getString("pending_action_id", null) ?: return
         val result = prefs.getString("pending_action_result", null) ?: return
         val stage = prefs.getString("pending_action_stage", "DRAFT_SET")
-        if (!isPendingSendStageClickEligible(stage) || !canResumeLedgerPending(id, result)) return
+        if (prefs.getBoolean("context_handoff_pending", false) ||
+            !isPendingSendStageClickEligible(stage) || !canResumeLedgerPending(id, result)
+        ) return
         if (prefs.getString("pending_action_tool", "") == "HEARTBEAT" &&
             !prefs.getBoolean("heartbeat_enabled", false)) return
 
@@ -2230,7 +2240,8 @@ class ChatGptAccessibilityService : AccessibilityService() {
     private fun attemptPendingSend(id: String, result: String) {
         if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        if (!isCapturedPendingSendCurrent(
+        if (prefs.getBoolean("context_handoff_pending", false) ||
+            !isCapturedPendingSendCurrent(
                 id, result,
                 prefs.getString("pending_action_id", null),
                 prefs.getString("pending_action_result", null),
@@ -2413,7 +2424,8 @@ class ChatGptAccessibilityService : AccessibilityService() {
             prefs.getString("pending_action_stage", null) != "SEND_ATTEMPTED" ||
             prefs.getString("pending_action_identity_digest", null) != identityDigest ||
             prefs.getInt("pending_action_attempt_generation", -1) != generation ||
-            prefs.getBoolean(KEY_MONITORING_PAUSED, false)
+            prefs.getBoolean(KEY_MONITORING_PAUSED, false) ||
+            prefs.getBoolean("context_handoff_pending", false)
         ) {
             candidates.forEach { it.first.recycle() }
             recordEvent(dispatchIntentAt, "ACTION_SEND_BLOCKED", CHATGPT_PACKAGE,
