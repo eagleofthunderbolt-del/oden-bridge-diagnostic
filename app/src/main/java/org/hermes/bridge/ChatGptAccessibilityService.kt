@@ -668,6 +668,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
                                 snapshot.attemptState == SendAttemptState.AUTHORIZED_NOT_STAGED ||
                                 snapshot.attemptState == SendAttemptState.STAGED_NOT_DISPATCHED
                         OperationRootState.VERIFIED_TERMINAL,
+                        OperationRootState.USER_ATTESTED_DELIVERY,
                         OperationRootState.QUARANTINED_UNKNOWN,
                         OperationRootState.UNKNOWN_ACKNOWLEDGED,
                         OperationRootState.REJECTED_TERMINAL -> false
