@@ -794,6 +794,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
     // A click is only an attempt. Verify by independently checking both the
     // composer and the rendered conversation tree for this exact result.
     private fun verifyPendingAction(captured: String) {
+        if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val requestId = prefs.getString("pending_action_id", null) ?: return
         val result = prefs.getString("pending_action_result", null) ?: return
@@ -1224,6 +1225,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
     }
 
     private fun processHermesAction(captured: String) {
+        if (!operationLedgerReady) return
         val action = OdinToolRegistry.parse(captured) ?: return
         val tool = action.tool.name
         val requestId = action.requestId
@@ -1453,6 +1455,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
     // Restore a saved action result into the new conversation after ChatGPT's
     // exact context-limit transition. Never paste into the old transcript.
     private fun resumePendingContextHandoff(captured: String) {
+        if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (!prefs.getBoolean("context_handoff_pending", false) ||
             !prefs.getBoolean("context_handoff_action_clicked", false)) return
@@ -1742,6 +1745,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
     }
 
     private fun scheduleHeartbeatCheck(delayMs: Long? = null) {
+        if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (!prefs.getBoolean("heartbeat_enabled", false)) return
         heartbeatRunnable?.let(mainHandler::removeCallbacks)
@@ -1774,6 +1778,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
     }
 
     private fun trySendHeartbeatIfDue() {
+        if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (prefs.getBoolean(KEY_MONITORING_PAUSED, false) ||
             !prefs.getBoolean("heartbeat_enabled", false)) return
@@ -1880,6 +1885,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
     }
 
     private fun scheduleContextHandoffRetry() {
+        if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (!prefs.getBoolean("context_handoff_pending", false) ||
             prefs.getBoolean(KEY_MONITORING_PAUSED, false)) {
@@ -2140,6 +2146,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
     // emitting a callback Odin happens to observe. A timeout never causes a blind
     // resend: verifyPendingAction decides VERIFIED or UNCERTAIN, never a retry.
     private fun schedulePendingVerification(id: String, delayMs: Long) {
+        if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (prefs.getString("pending_action_id", null) != id ||
             prefs.getString("pending_action_stage", "") != "SEND_ATTEMPTED" ||
@@ -2189,6 +2196,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
      * it does not submit or edit anything.
      */
     private fun scheduleUncertainPendingReview(id: String, delayMs: Long) {
+        if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (prefs.getString("pending_action_id", null) != id ||
             prefs.getString("pending_action_stage", "") != "SEND_ATTEMPTED" ||
