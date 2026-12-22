@@ -1977,10 +1977,30 @@ class ChatGptAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Persist the prepared bytes before changing the ledger. Startup can
-        // reconcile a crash between the SQLite generation commit and preference
-        // binding without guessing or reconstructing user-visible content.
-        if (!prefs.edit().putString("context_handoff_prepared_result", continuationDraft).commit()) {
+        // Bind prepared bytes to the exact root, identity, and source attempt
+        // generation before changing SQLite. Startup accepts only this generation
+        // or its single pre-dispatch staged successor.
+        val preparedSource = operationLedger?.snapshot(id)
+        val preparedSourceGeneration = preparedSource?.attemptGeneration ?: -1
+        if (preparedSource == null ||
+            (preparedSource.rootState != OperationRootState.RESERVED &&
+                preparedSource.rootState != OperationRootState.ACTIVE)
+        ) {
+            recordEvent(System.currentTimeMillis(), "CONTEXT_HANDOFF_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + id + " reason=PREPARED_SOURCE_NOT_LIVE")
+            return
+        }
+        val preparedBytes = continuationDraft.toByteArray(Charsets.UTF_8).size
+        val preparedDigest = sha256Utf8Hex(continuationDraft)
+        val preparedSaved = prefs.edit()
+            .putString("context_handoff_prepared_result", continuationDraft)
+            .putString("context_handoff_prepared_request_id", id)
+            .putString("context_handoff_prepared_identity_digest", preparedSource.identityDigest)
+            .putInt("context_handoff_prepared_source_generation", preparedSourceGeneration)
+            .putString("context_handoff_prepared_result_digest", preparedDigest)
+            .putInt("context_handoff_prepared_result_bytes", preparedBytes)
+            .commit()
+        if (!preparedSaved) {
             recordEvent(System.currentTimeMillis(), "CONTEXT_HANDOFF_BLOCKED", CHATGPT_PACKAGE,
                 "id=" + id + " reason=PREPARED_RESULT_COMMIT_FAILED")
             return
