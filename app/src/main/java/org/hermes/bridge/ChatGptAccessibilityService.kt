@@ -894,10 +894,15 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 .putString("pending_action_verification_state", "AWAITING_USER_CONFIRMATION")
                 .commit()
         ) return false
-        recordEvent(System.currentTimeMillis(), "ACTION_VISIBLE_RESULT_AWAITING_USER_CONFIRMATION",
+        val awaitingAt = System.currentTimeMillis()
+        recordEvent(awaitingAt, "ACTION_VISIBLE_RESULT_AWAITING_USER_CONFIRMATION",
             CHATGPT_PACKAGE, "id=" + requestId +
                 " exact_result_visible=true composer_empty=true destination_attestation_required=true")
-        schedulePendingVerification(requestId, UNCERTAIN_ACTION_TTL_MS)
+        val submittedAt = prefs.getLong("pending_action_submit_time", 0L)
+        val elapsed = if (submittedAt > 0L) (awaitingAt - submittedAt).coerceAtLeast(0L) else 0L
+        schedulePendingVerification(
+            requestId, (UNCERTAIN_ACTION_TTL_MS - elapsed).coerceAtLeast(1000L)
+        )
         return true
     }
 
