@@ -99,6 +99,27 @@ class OperationIdentityTest {
     }
 
     @Test
+    fun heartbeatDueSlotIsStableAcrossRetriesAndDistinctAcrossIntervals() {
+        val first = OperationIdentity(
+            requestId = "heartbeat-1000",
+            origin = OperationOrigin.HEARTBEAT,
+            operationType = "HEARTBEAT",
+            toolName = "HEARTBEAT",
+            semanticReference = "due-slot:1000"
+        )
+        val retry = first.copy()
+        val next = OperationIdentity(
+            requestId = "heartbeat-2000",
+            origin = OperationOrigin.HEARTBEAT,
+            operationType = "HEARTBEAT",
+            toolName = "HEARTBEAT",
+            semanticReference = "due-slot:2000"
+        )
+        assertEquals(first.digestHex(), retry.digestHex())
+        assertNotEquals(first.digestHex(), next.digestHex())
+    }
+
+    @Test
     fun updaterPostInstallReportIsAChildIdentityBoundToItsParent() {
         val child = OperationIdentity(
             requestId = "update-1_post",
