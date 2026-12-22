@@ -190,7 +190,7 @@ class ContextHandoffLedgerRecoveryTest {
         val snapshot = "visible context snapshot"
         val requestId = "resume-odin-4"
         val operation = identity(requestId, snapshot)
-        val continuation = "resume-odin\\n\\n$snapshot"
+        val continuation = "resume-odin\n\n$snapshot"
 
         assertTrue(prefs.edit()
             .putBoolean("context_handoff_pending", true)
