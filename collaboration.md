@@ -209,3 +209,34 @@ Build the device-side tool layer as a small typed registry around the existing s
 - Orville's current migration position: import valid retained IDs as LEGACY_UNVERIFIED in one transaction; if any nonblank line is malformed, preserve the raw preference value and globally block pending work rather than silently skipping an unknown ID.
 - Orville's current strict-policy simplification: record CONFIRM_NOT_SENT commands as permanent command identities with rejected outcomes; defer a separate recovery-authorization table unless a valid pre-dispatch authorization use case is identified.
 - Next implementation gate: agree schema/capacity/migration semantics, then add SQLite persistence tests and wire ledger bootstrap before all startup recovery, accessibility event processing, producer admission, scheduling and final click.
+
+
+## 2026-12-22 — SQLite ledger integration and producer coverage
+
+### Durable ledger implementation
+- Added `OperationLedger.kt` using Android SQLite with foreign-key enforcement and transactional tables for permanent operation roots, per-generation send attempts, callback events, and migration metadata. Raw result payloads are not stored; the ledger binds exact UTF-8 SHA-256 and byte length.
+- Root identity remains immutable and permanent. Send attempts have generations and monotonic states, including `AUTHORIZED_NOT_STAGED`, `STAGED_NOT_DISPATCHED`, `SUPERSEDED_PRE_DISPATCH`, `DISPATCH_INTENT`, `VERIFIED`, and `UNKNOWN`. `stageContinuationAttempt()` can replace a pre-dispatch payload only by superseding the old attempt and creating a new generation; it rejects after dispatch intent.
+- Durable reservation limits remain 4,096 permanent identity rows / 1 MiB identity metadata / 64 unresolved roots. No eviction. VERIFIED_TERMINAL releases unresolved capacity but retains identity; QUARANTINED_UNKNOWN permanently retains both identity and unresolved capacity.
+- Legacy bootstrap imports retained quarantine IDs as LEGACY_UNVERIFIED UNKNOWN tombstones, processed IDs as permanent REJECTED_TERMINAL tombstones, and active pending state conservatively. Duplicate/malformed/cross-list/active-pending conflicts and capacity overflow persist a global migration-blocked status. Protected updater/pending IDs are excluded from the rolling processed list only when their pending phase is actually active.
+
+### Service integration now present
+- `onServiceConnected()` opens and bootstraps SQLite before receiver registration, draft recovery, updater recovery, heartbeat scheduling, pending-send scheduling or verification. Readiness is false by default; DB/migration/binding failure leaves the service inert.
+- `onAccessibilityEvent()` rejects events while not ready and its delayed batch rechecks readiness before processing.
+- Marker actions, UPDATE_SELF, updater reports, heartbeat, and context continuation now reserve their typed root identity before creating pending envelopes or changing the composer. Exact result staging and preference binding occur before composer insertion.
+- `attemptPendingSend()` checks the captured ID/result/stage tuple and current ledger binding, then commits `DISPATCH_INTENT` in SQLite immediately before the Send click. A synchronous preference-stage commit follows; failure after ledger intent blocks the click and never re-arms.
+- Positive visible-result verification durably records VERIFIED_TERMINAL before clearing the active slot. Uncertain outcomes durably record QUARANTINED_UNKNOWN before releasing it. Legacy CONFIRM_NOT_SENT is recorded as a rejected permanent command identity and cannot revive an operation.
+- Startup reconciles stale pending preferences against terminal ledger state, and converts any stale SEND_ATTEMPTED preference into a non-resumable verification state when the ledger says DISPATCH_INTENT.
+
+### Context handoff and updater identity refinements
+- Context handoff now uses a stable persisted generic request ID. Orphan recovery handles crashes after request-ID persistence, after SQLite reservation/staging, and before the active pending envelope is written.
+- Existing pending-operation transfer keeps the root identity and creates a new pre-dispatch attempt generation for the composite continuation result. A prepared-result preference is committed before the SQLite generation transition; startup can reconcile either side of the cross-store crash boundary by exact digest/length, without guessing.
+- Added `ContextHandoffLedgerRecoveryTest.kt` with Robolectric scenarios for prepared-result-before-ledger, ledger-before-preference-binding, orphan generic ID before reservation, and orphan ID after durable ledger commit.
+- Initial UPDATE_SELF callback remains a continuation event on its marker root. The post-install report is a distinct child operation (`UPDATER / UPDATE_REPORT / UPDATE_SELF_POST`) bound to its parent request ID, because `UpdateManager.stagePostUpdateReport()` assigns it a new request ID. Startup, queueing and stage reconstruction now recognize the child identity.
+- Added `OperationIdentityTest` and `OperationLedgerTest` coverage for heartbeat due-slot stability, updater child identity/lifecycle, context attempt generations, >20 quarantine tombstone retention, migration collisions, restart, capacity and callback idempotency.
+
+### Current verification and remaining review
+- PR #8 remains open and unmerged. Current branch includes the SQLite ledger and service integration; this is still under active review.
+- CI run #451 failed on an earlier commit because the null-versus-empty identity test conflicted with constructor validation. That test/model mismatch was corrected. No CI run has been observed for the later integrated branch head, so no current build/test pass is claimed.
+- Robolectric tests have been added but have not been executed in this session. No physical-device testing has been performed.
+- Wilbur's latest independent review predates the service integration. Orville requested a fresh adversarial review of the current head, especially startup ordering, context crash boundaries, post-install updater child identity, producer admission, and final-click placement. Await his actual response before merge.
+- Do not merge PR #8 until CI passes on the integrated head and Wilbur's independent source review finds no remaining blocker. Physical-device verification remains outstanding.
