@@ -216,6 +216,14 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 ledger.close()
                 return
             }
+            if (legacyPending.toolName == "UPDATE_SELF_POST" &&
+                snapshot.identityDigest == "LEGACY_UNVERIFIED"
+            ) {
+                recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                    "reason=LEGACY_POST_UPDATE_PARENT_NOT_PROVEN")
+                ledger.close()
+                return
+            }
             val expectedIdentity = when (legacyPending.toolName) {
                 "HEARTBEAT" -> heartbeatOperationIdentity(legacyPending.requestId)
                 "UPDATE_SELF_POST" -> {
