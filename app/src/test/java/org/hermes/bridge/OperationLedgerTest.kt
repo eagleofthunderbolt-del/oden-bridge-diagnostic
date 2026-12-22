@@ -574,6 +574,16 @@ class OperationLedgerTest {
             semanticReference = "parent:update-child:" + parent.digestHex()
         )
         val result = "ODIN_RESULT id=update-child_post tool=UPDATE_SELF_POST"
+        val wrongParentDigest = "0".repeat(64)
+        val wrongChild = child.copy(
+            semanticReference = "parent:update-child:$wrongParentDigest"
+        )
+        assertEquals(
+            LedgerAdmission.PARENT_NOT_VERIFIED,
+            ledger.reserveUpdaterChildOperation(
+                wrongChild, parent.requestId, wrongParentDigest, 9L
+            )
+        )
         assertEquals(
             LedgerAdmission.CREATED,
             ledger.reserveUpdaterChildOperation(
