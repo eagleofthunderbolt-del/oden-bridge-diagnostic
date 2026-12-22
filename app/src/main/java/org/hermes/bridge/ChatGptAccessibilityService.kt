@@ -745,8 +745,11 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (prefs.getString("pending_action_stage", null) != "QUARANTINED_UNKNOWN") return
         val requestId = prefs.getString("pending_action_id", null) ?: return
         val result = prefs.getString("pending_action_result", null) ?: return
-        val snapshot = operationLedger?.snapshot(requestId) ?: return
-        if (snapshot.rootState != OperationRootState.QUARANTINED_UNKNOWN) return
+        val ledger = operationLedger ?: return
+        val snapshot = ledger.snapshot(requestId) ?: return
+        if (snapshot.rootState != OperationRootState.QUARANTINED_UNKNOWN ||
+            !ledger.matchesSavedResult(requestId, result)
+        ) return
         val archive = QuarantinedPayloadStore(prefs).archive(requestId, result)
         if (archive == QuarantineArchiveResult.STORED ||
             archive == QuarantineArchiveResult.ALREADY_STORED
@@ -774,6 +777,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (!operationLedgerReady) return false
         val ledger = operationLedger ?: return false
         val snapshot = ledger.snapshot(requestId) ?: return false
+        if (!ledger.matchesSavedResult(requestId, result)) return false
         if (verified && snapshot.rootState == OperationRootState.VERIFIED_TERMINAL) return true
         if (!verified && snapshot.rootState == OperationRootState.QUARANTINED_UNKNOWN) return true
         if (snapshot.rootState != OperationRootState.ACTIVE) return false
