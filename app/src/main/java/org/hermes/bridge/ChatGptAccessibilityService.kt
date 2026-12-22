@@ -123,7 +123,10 @@ class ChatGptAccessibilityService : AccessibilityService() {
             legacyPending.stage != "SEND_ATTEMPTED"
         ) {
             val legacySnapshot = ledger.snapshot(legacyPending.requestId)
-            if (legacySnapshot?.identityDigest == "LEGACY_UNVERIFIED") {
+            if (legacySnapshot?.identityDigest == "LEGACY_UNVERIFIED" &&
+                (legacySnapshot.rootState == OperationRootState.RESERVED ||
+                    legacySnapshot.rootState == OperationRootState.ACTIVE)
+            ) {
                 val staged = ledger.stageLegacyAttempt(
                     legacyPending.requestId, legacyPending.result, System.currentTimeMillis()
                 )
