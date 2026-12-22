@@ -142,6 +142,25 @@ class OperationIdentityTest {
     }
 
     @Test
+    fun postUpdateReportHasSeparateChildIdentityBoundToParentDigest() {
+        val parentDigest = marker("update-parent-1").digestHex()
+        val child = OperationIdentity(
+            requestId = "update-parent-1_post",
+            origin = OperationOrigin.UPDATER,
+            operationType = "UPDATE_REPORT",
+            toolName = "UPDATE_SELF_POST",
+            semanticReference = "parent:update-parent-1:$parentDigest"
+        )
+        assertEquals(64, child.digestHex().length)
+        assertThrows(IllegalArgumentException::class.java) {
+            child.copy(semanticReference = "parent:update-parent-1")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            child.copy(toolName = "UPDATE_SELF")
+        }
+    }
+
+    @Test
     fun schemaVersionChangesDigest() {
         assertNotEquals(
             marker().digestHex(),
