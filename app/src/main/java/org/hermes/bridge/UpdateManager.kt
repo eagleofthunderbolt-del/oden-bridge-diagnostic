@@ -256,13 +256,13 @@ object UpdateManager {
     private fun stagePostUpdateReport(prefs: android.content.SharedPreferences, message: String) {
         if (prefs.getBoolean("updater_post_update_report_pending", false) ||
             prefs.getBoolean("updater_post_update_report_queued_once", false)) return
-        val baseId = prefs.getString("updater_request_id", "odin-update").orEmpty()
-            .take(48).ifBlank { "odin-update" }
-        val reportId = baseId + "_post"
+        val parentId = prefs.getString("updater_request_id", "odin-update").orEmpty()
+            .ifBlank { "odin-update" }
+        val reportId = parentId.take(48) + "_post"
         val report = "ODIN_RESULT id=$reportId tool=UPDATE_SELF_POST\n$message"
         prefs.edit()
             .putString("updater_post_update_report_id", reportId)
-            .putString("updater_post_update_parent_id", baseId)
+            .putString("updater_post_update_parent_id", parentId)
             .putString("updater_post_update_report_text", report)
             .putBoolean("updater_post_update_report_pending", true)
             .putBoolean("updater_post_update_report_queued_once", true)
