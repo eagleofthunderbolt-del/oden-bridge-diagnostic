@@ -37,7 +37,9 @@ internal data class OperationIdentity(
         require(REQUEST_ID_PATTERN.matches(requestId)) { "Invalid operation request ID" }
         require(STABLE_TOKEN_PATTERN.matches(operationType)) { "Invalid operation type" }
         require(STABLE_TOKEN_PATTERN.matches(toolName)) { "Invalid tool name" }
-        require(targetId == null || REQUEST_ID_PATTERN.matches(targetId)) { "Invalid target ID" }
+        require(targetId == null || targetId.isEmpty() || REQUEST_ID_PATTERN.matches(targetId)) {
+            "Invalid target ID"
+        }
         require(semanticReference == null || semanticReference.toByteArray(Charsets.UTF_8).size <= MAX_REFERENCE_BYTES) {
             "Semantic reference exceeds its byte limit"
         }
