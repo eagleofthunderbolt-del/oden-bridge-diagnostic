@@ -11,6 +11,14 @@ internal enum class PendingRecoveryDraftState {
 
 internal fun isPendingSendStageClickEligible(stage: String?): Boolean = stage == "DRAFT_SET"
 
+internal fun isPositiveDeliveryEvidence(
+    composerFound: Boolean,
+    resultScanComplete: Boolean,
+    composerEmpty: Boolean,
+    exactResultVisible: Boolean
+): Boolean =
+    composerFound && resultScanComplete && composerEmpty && exactResultVisible
+
 internal fun isCapturedPendingSendCurrent(
     capturedId: String,
     capturedResult: String,
