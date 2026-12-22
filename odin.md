@@ -127,3 +127,10 @@ See `docs/REGRESSION_BASELINE.md` for version history, device evidence, invarian
 - No physical-device verification was performed.
 - Full production startup/context-handoff crash-injection harness remains outstanding; helper/predicate tests do not establish the entire service lifecycle.
 - PR remains open and unmerged pending fresh CI and Wilbur's independently attributable review of the current head.
+
+
+### Follow-up: updater parent/child admission transaction
+- Revisited Wilbur's earlier check/insert finding in `reserveUpdaterChildOperation()`. The prior implementation read the parent via `readableDatabase`, then called `reserveOperation()` in a separate transaction.
+- Commit `22c0c4f7ea15c0209d5c9a4ea003d81b2672a90d` extracts `reserveOperationInTransaction()`. Both ordinary root reservation and updater child reservation now use the same helper under their caller-owned transaction. The child path uses `writableDatabase`, validates migration state and the exact verified UPDATE_SELF parent, then performs identity/capacity admission and child insertion before committing once.
+- Existing Robolectric tests cover verified parent admission, duplicate child idempotency, invalid digest, UNKNOWN parent rejection, and USER_ATTESTED_DELIVERY parent admission. The refactor itself has not yet been executed by CI; no test/build pass is claimed.
+- Current PR head after this change: `22c0c4f7ea15c0209d5c9a4ea003d81b2672a90d` (subject to subsequent documentation/metadata commits).
