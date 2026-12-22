@@ -1501,11 +1501,11 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val firstResultLine = result.lineSequence().firstOrNull().orEmpty()
-        val isPostUpdateReport = firstResultLine == "ODIN_RESULT id=$requestId tool=UPDATE_SELF_POST"
         val expectedPostReportId = prefs.getString("updater_post_update_report_id", null)
-        if ((requestId == expectedPostReportId && !isPostUpdateReport) ||
-            (isPostUpdateReport && expectedPostReportId != null && requestId != expectedPostReportId)
-        ) {
+        val isPostUpdateReport = isPostUpdateReportHeader(
+            requestId, firstResultLine, expectedPostReportId
+        )
+        if (isPostUpdateReportIdentityMismatch(requestId, firstResultLine, expectedPostReportId)) {
             recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_BLOCKED", CHATGPT_PACKAGE,
                 "id=" + requestId + " reason=POST_UPDATE_HEADER_IDENTITY_MISMATCH")
             return
