@@ -7,14 +7,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OperationIdentityTest {
-    private fun marker(
-        requestId: String = "request-1",
-        targetId: String? = "pending-1"
-    ) = OperationIdentity(
+    private fun marker(requestId: String = "request-1") = OperationIdentity(
         requestId = requestId,
         origin = OperationOrigin.MARKER,
         operationType = "MARKER_ACTION",
-        toolName = "DEVICE_TIME",
+        toolName = "DEVICE_TIME"
+    )
+
+    private fun recovery(targetId: String, requestId: String = "recovery-1") = OperationIdentity(
+        requestId = requestId,
+        origin = OperationOrigin.MARKER,
+        operationType = "RECOVERY_COMMAND",
+        toolName = "CONFIRM_NOT_SENT",
         targetId = targetId
     )
 
@@ -39,28 +43,29 @@ class OperationIdentityTest {
     }
 
     @Test
-    fun nullableTargetIsDistinctFromEmptyTarget() {
-        assertNotEquals(marker(targetId = null).digestHex(), marker(targetId = "").digestHex())
+    fun nullableEncodingDistinguishesNullFromEmpty() {
+        fun encode(value: String?): ByteArray {
+            val bytes = java.io.ByteArrayOutputStream()
+            java.io.DataOutputStream(bytes).use { it.writeNullableUtf8(value) }
+            return bytes.toByteArray()
+        }
+        assertNotEquals(encode(null).toList(), encode("").toList())
     }
 
     @Test
     fun semanticIdentityChangesDigest() {
         val baseline = marker().digestHex()
-        assertNotEquals(baseline, marker(targetId = "pending-2").digestHex())
-        assertNotEquals(
-            baseline,
-            marker().copy(toolName = "DEVICE_STATUS").digestHex()
-        )
+        assertNotEquals(baseline, marker().copy(toolName = "DEVICE_STATUS").digestHex())
+        assertNotEquals(recovery("pending-1").digestHex(), recovery("pending-2").digestHex())
         assertThrows(IllegalArgumentException::class.java) {
             marker().copy(operationType = "CONTEXT_RESUME")
         }
         assertThrows(IllegalArgumentException::class.java) {
             marker().copy(origin = OperationOrigin.CONTEXT_HANDOFF)
         }
-        assertNotEquals(
-            baseline,
-            marker().copy(semanticReference = "generation-2:snapshot-sha256").digestHex()
-        )
+        assertThrows(IllegalArgumentException::class.java) {
+            marker().copy(semanticReference = "generation-2:snapshot-sha256")
+        }
     }
 
     @Test
@@ -115,10 +120,16 @@ class OperationIdentityTest {
             marker().copy(toolName = "device-time")
         }
         assertThrows(IllegalArgumentException::class.java) {
-            marker().copy(targetId = "invalid target")
+            recovery("invalid target")
         }
         assertThrows(IllegalArgumentException::class.java) {
-            marker().copy(semanticReference = "x".repeat(513))
+            OperationIdentity(
+                requestId = "context-long",
+                origin = OperationOrigin.CONTEXT_HANDOFF,
+                operationType = "CONTEXT_RESUME",
+                toolName = "CONTEXT_RESUME",
+                semanticReference = "x".repeat(513)
+            )
         }
     }
 }
