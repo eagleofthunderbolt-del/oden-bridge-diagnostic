@@ -242,18 +242,6 @@ class ChatGptAccessibilityService : AccessibilityService() {
                         )
                     }.getOrNull()
                 }
-                "UPDATE_SELF_POST" -> {
-                    val reference = prefs.getString("pending_action_semantic_reference", null)
-                    if (reference.isNullOrBlank()) null else runCatching {
-                        OperationIdentity(
-                            requestId = legacyPending.requestId,
-                            origin = OperationOrigin.UPDATER,
-                            operationType = "UPDATE_REPORT",
-                            toolName = "UPDATE_SELF_POST",
-                            semanticReference = reference
-                        )
-                    }.getOrNull()
-                }
                 else -> markerOperationIdentity(legacyPending.requestId, legacyPending.toolName)
             }
             val identityMatches = snapshot.identityDigest == "LEGACY_UNVERIFIED" ||
