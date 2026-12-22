@@ -32,6 +32,7 @@ class MainActivity : Activity() {
     private lateinit var eventSummary: TextView
     private lateinit var nightModeButton: Button
     private lateinit var heartbeatButton: Button
+    private lateinit var quarantineButton: Button
     private lateinit var rootLayout: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,7 +47,7 @@ class MainActivity : Activity() {
         }
         status = TextView(this).apply { textSize = 16f; setPadding(0, 18, 0, 12) }
         val explain = TextView(this).apply {
-            text = "Odin monitors ChatGPT accessibility events but retains only explicit Odin action markers, exact context-handoff controls, and operational metadata needed for verification. Ordinary conversation text and full accessibility-node dumps are not stored. It accepts allowlisted DEVICE_TIME, DEVICE_STATUS, DIAGNOSTICS, and UPDATE_SELF actions, checks that the composer is empty, and returns results to this same conversation. While ChatGPT is generating, Odin waits before processing action markers, switching chats, or sending. Promotional Astra/Pro banners are ignored. For context continuation, Odin never clicks Continue in a new chat, never clears the composer, and never switches conversations automatically. You must choose the new chat yourself; Odin will only restore a saved continuation after it detects the new conversation and an empty composer. Optional heartbeat messages are OFF by default. You can enable or disable them with the Heartbeat button; when enabled, Odin sends one every ten minutes only while ChatGPT is foregrounded, idle, and its composer is empty. Android may delay delivery while the service or app is inactive. Missing or disabled Send controls are retried conservatively while the exact generated draft remains unchanged; uncertain sends are never blindly repeated. It does not run shell commands or access arbitrary files. Network access is limited to explicit update checks. Pause stops monitoring."
+            text = "Odin monitors ChatGPT accessibility events but retains only explicit Odin action markers, exact context-handoff controls, and operational metadata needed for verification. Ordinary conversation text and full accessibility-node dumps are not stored. It accepts allowlisted DEVICE_TIME, DEVICE_STATUS, DIAGNOSTICS, and UPDATE_SELF actions, checks that the composer is empty, and returns results to this same conversation. While ChatGPT is generating, Odin waits before processing action markers, switching chats, or sending. Promotional Astra/Pro banners are ignored. For context continuation, Odin never clicks Continue in a new chat, never clears the composer, and never switches conversations automatically. You must choose the new chat yourself; Odin will only restore a saved continuation after it detects the new conversation and an empty composer. Optional heartbeat messages are OFF by default. You can enable or disable them with the Heartbeat button; when enabled, Odin sends one every ten minutes only while ChatGPT is foregrounded, idle, and its composer is empty. Android may delay delivery while the service or app is inactive. Missing or disabled Send controls are retried conservatively while the exact generated draft remains unchanged; uncertain sends are never blindly repeated. Uncertain results are preserved for manual review in the quarantine archive. Copy a result before deleting its archived copy; replay protection remains permanent. It does not run shell commands or access arbitrary files. Network access is limited to explicit update checks. Pause stops monitoring."
             textSize = 14f
             setPadding(0, 0, 0, 12)
         }
@@ -104,6 +105,10 @@ class MainActivity : Activity() {
             text = "Copy all diagnostic logs"
             setOnClickListener { copyAllLogs() }
         }
+        quarantineButton = Button(this).apply {
+            text = "Review uncertain results"
+            setOnClickListener { showQuarantinedPayloads() }
+        }
         val clear = Button(this).apply {
             text = "Clear logs…"
             setOnClickListener {
@@ -159,6 +164,9 @@ class MainActivity : Activity() {
         addButtonRow(settings, updateButton)
         addButtonRow(heartbeatButton, refreshButton)
         addButtonRow(copy, clear)
+        buttonGrid.addView(quarantineButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(0, 4, 0, 4) })
 
         val metaTitle = sectionTitle("Latest capture diagnostics")
         metadata = bodyText()
@@ -188,6 +196,75 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(layout) })
         applyUiTheme()
         refreshDiagnostics()
+    }
+
+    private fun showQuarantinedPayloads() {
+        val prefs = getSharedPreferences(ChatGptAccessibilityService.PREFS_NAME, MODE_PRIVATE)
+        val store = QuarantinedPayloadStore(prefs)
+        val archived = store.list()
+        val activeId = prefs.getString("pending_action_id", null)
+        val activeResult = prefs.getString("pending_action_result", null)
+        val activeIsUnknown = prefs.getString("pending_action_stage", null) == "QUARANTINED_UNKNOWN" &&
+            !activeId.isNullOrBlank() && !activeResult.isNullOrBlank() && store.read(activeId) == null
+        val labels = archived.map { item ->
+            item.requestId + " · " + item.byteLength + " bytes" +
+                if (item.exported) " · copied" else " · not copied"
+        }.toMutableList()
+        if (activeIsUnknown) {
+            labels.add(0, activeId + " · active recovery copy · not archived yet")
+        }
+        if (labels.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("No uncertain results")
+                .setMessage("There are no quarantined result payloads waiting for review.")
+                .setPositiveButton("Close", null)
+                .show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Uncertain results · never automatically resent")
+            .setItems(labels.toTypedArray()) { _, index ->
+                if (activeIsUnknown && index == 0) {
+                    showQuarantinedPayload(activeId!!, activeResult!!, archived = false)
+                } else {
+                    val itemIndex = if (activeIsUnknown) index - 1 else index
+                    val item = archived[itemIndex]
+                    showQuarantinedPayload(item.requestId, item.result, archived = true)
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showQuarantinedPayload(requestId: String, result: String, archived: Boolean) {
+        val prefs = getSharedPreferences(ChatGptAccessibilityService.PREFS_NAME, MODE_PRIVATE)
+        val store = QuarantinedPayloadStore(prefs)
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Uncertain send: $requestId")
+            .setMessage(result)
+            .setPositiveButton("Copy result") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Odin uncertain result", result))
+                if (archived) store.markExported(requestId)
+                Toast.makeText(this, "Exact result copied. It was not resent.", Toast.LENGTH_LONG).show()
+                refreshDiagnostics()
+            }
+            .setNegativeButton("Close", null)
+        if (archived) {
+            builder.setNeutralButton("Delete after copy") { _, _ ->
+                if (!store.deleteAfterExport(requestId)) {
+                    Toast.makeText(this, "Copy the result before deleting its archived copy.", Toast.LENGTH_LONG).show()
+                } else {
+                    sendBroadcast(
+                        Intent(ChatGptAccessibilityService.ACTION_QUARANTINE_ARCHIVE_CHANGED)
+                            .setPackage(packageName)
+                    )
+                    Toast.makeText(this, "Archived copy deleted. Permanent replay protection remains.", Toast.LENGTH_LONG).show()
+                    refreshDiagnostics()
+                }
+            }
+        }
+        builder.show()
     }
 
     private fun applyUiTheme() {
@@ -244,6 +321,8 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences(ChatGptAccessibilityService.PREFS_NAME, MODE_PRIVATE)
         val enabled = ChatGptAccessibilityService.isEnabled(this)
         val paused = prefs.getBoolean(ChatGptAccessibilityService.KEY_MONITORING_PAUSED, false)
+        val archiveCount = QuarantinedPayloadStore(prefs).list().size
+        quarantineButton.text = "Review uncertain results ($archiveCount)"
         status.text = "Accessibility service: " +
             (if (enabled) "ENABLED in Android settings" else "OFF") +
             " | Monitoring: " + (if (paused) "PAUSED" else "RUNNING") +
