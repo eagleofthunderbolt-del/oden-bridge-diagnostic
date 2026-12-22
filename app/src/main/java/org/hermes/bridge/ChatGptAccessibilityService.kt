@@ -800,6 +800,11 @@ class ChatGptAccessibilityService : AccessibilityService() {
         ) {
             if (composerText.isBlank() && exactResultVisible) {
                 val verifiedAt = System.currentTimeMillis()
+                if (!completeLedgerPending(requestId, result, verified = true)) {
+                    recordEvent(verifiedAt, "ACTION_VERIFICATION_BLOCKED", CHATGPT_PACKAGE,
+                        "id=" + requestId + " reason=DURABLE_TERMINAL_COMMIT_FAILED pending_preserved=true")
+                    return
+                }
                 rememberProcessedAction(requestId)
                 clearPendingAction()
                 recordEvent(verifiedAt, "ACTION_DIAGNOSTICS_DELIVERY_RECOVERED", CHATGPT_PACKAGE,
@@ -838,6 +843,11 @@ class ChatGptAccessibilityService : AccessibilityService() {
 
         if (composerText.isBlank() && exactResultVisible) {
             val verifiedAt = System.currentTimeMillis()
+            if (!completeLedgerPending(requestId, result, verified = true)) {
+                recordEvent(verifiedAt, "ACTION_VERIFICATION_BLOCKED", CHATGPT_PACKAGE,
+                    "id=" + requestId + " reason=DURABLE_TERMINAL_COMMIT_FAILED pending_preserved=true")
+                return
+            }
             val detectedAt = prefs.getLong("pending_action_detected_time", 0L)
             val latency = if (detectedAt > 0L) verifiedAt - detectedAt else -1L
             rememberProcessedAction(requestId)
@@ -2126,10 +2136,17 @@ class ChatGptAccessibilityService : AccessibilityService() {
         quarantinedAt: Long
     ) {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        if (prefs.getString("pending_action_id", null) != requestId ||
+        if (!operationLedgerReady ||
+            prefs.getString("pending_action_id", null) != requestId ||
             prefs.getString("pending_action_stage", "") != stage ||
             prefs.getString("pending_action_verification_state", "") != "UNCERTAIN"
         ) return
+        val result = prefs.getString("pending_action_result", null) ?: return
+        if (!completeLedgerPending(requestId, result, verified = false)) {
+            recordEvent(quarantinedAt, "ACTION_QUARANTINE_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + requestId + " reason=DURABLE_UNKNOWN_COMMIT_FAILED active_slot_retained=true")
+            return
+        }
 
         val detectedAt = prefs.getLong("pending_action_detected_time", 0L)
         val entry = listOf(
