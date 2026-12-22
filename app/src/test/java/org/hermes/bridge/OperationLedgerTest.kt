@@ -93,6 +93,10 @@ class OperationLedgerTest {
             ledger.markUnknown(operation.requestId, 1, result, 4_000L)
         )
         assertEquals(
+            LedgerTransition.ALREADY_APPLIED,
+            ledger.markUnknown(operation.requestId, 1, result, 4_001L)
+        )
+        assertEquals(
             LedgerAdmission.ALREADY_EXISTS,
             ledger.reserveOperation(operation, 5_000L)
         )
@@ -139,6 +143,10 @@ class OperationLedgerTest {
         assertEquals(
             LedgerTransition.APPLIED,
             ledger.markVerified(first.requestId, 1, firstResult, 3_000L)
+        )
+        assertEquals(
+            LedgerTransition.ALREADY_APPLIED,
+            ledger.markVerified(first.requestId, 1, firstResult, 3_001L)
         )
         stageAndBegin(ledger, second, secondResult, 4_000L)
         assertEquals(
