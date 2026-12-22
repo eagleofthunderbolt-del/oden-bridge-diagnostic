@@ -1350,27 +1350,6 @@ class ChatGptAccessibilityService : AccessibilityService() {
                     "id=" + requestId + " reason=USER_CONFIRMATION_STATE_COMMIT_FAILED pending_preserved=true")
             }
             return
-            if (tool == "HEARTBEAT") {
-                prefs.edit()
-                    .putLong("heartbeat_last_verified_time", awaitingAt)
-                    .putLong("heartbeat_next_due_time", verifiedAt + HEARTBEAT_INTERVAL_MS)
-                    .putBoolean("heartbeat_due", false)
-                    .remove("heartbeat_in_flight_id")
-                    .remove("heartbeat_last_defer_reason")
-                    .apply()
-                recordEvent(verifiedAt, "HEARTBEAT_DELIVERY_VERIFIED", CHATGPT_PACKAGE,
-                    "id=" + requestId + " next_due=" + formatTimestamp(verifiedAt + HEARTBEAT_INTERVAL_MS))
-                scheduleHeartbeatCheck(HEARTBEAT_INTERVAL_MS)
-            }
-            if (tool == "UPDATE_SELF" && prefs.getBoolean("updater_install_after_report", false)) {
-                prefs.edit().putBoolean("updater_install_after_report", false).apply()
-                val installStatus = UpdateManager.installDownloadedUpdate(applicationContext)
-                prefs.edit().putString("updater_status",
-                    prefs.getString("updater_status", "").orEmpty() + "\n" + installStatus).apply()
-                recordEvent(System.currentTimeMillis(), "UPDATER_INSTALL_AFTER_REPORT", CHATGPT_PACKAGE,
-                    "id=" + requestId + " installer_started=" + installStatus.startsWith("Android's installer"))
-            }
-            return
         }
 
         // Older builds may have persisted SEND_ATTEMPTED without a reliable
