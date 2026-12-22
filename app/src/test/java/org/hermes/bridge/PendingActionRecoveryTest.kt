@@ -27,6 +27,13 @@ class PendingActionRecoveryTest {
     }
 
     @Test
+    fun byteIdenticalReplacementAttemptCannotReuseQueuedGeneration() {
+        assertTrue(isCapturedAttemptGenerationCurrent(4, 4))
+        assertFalse(isCapturedAttemptGenerationCurrent(4, 5))
+        assertFalse(isCapturedAttemptGenerationCurrent(4, null))
+    }
+
+    @Test
     fun positiveDeliveryRequiresComposerAndCompleteVisibleResultScan() {
         assertTrue(isPositiveDeliveryEvidence(true, true, true, true))
         assertFalse(isPositiveDeliveryEvidence(false, true, true, true))
