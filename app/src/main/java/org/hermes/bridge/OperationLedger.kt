@@ -1185,7 +1185,8 @@ internal class OperationLedger(
         private val CALLBACK_TOKEN_PATTERN = Regex("[A-Z0-9_]{1,40}")
         private val LEGACY_PENDING_STAGES = setOf(
             "WAITING_NEW_CHAT", "CONTEXT_TRANSFORM_PREPARED",
-            "SETTING_DRAFT", "DRAFT_SET", "BLOCKED_USER_DRAFT", "SEND_ATTEMPTED"
+            "SETTING_DRAFT", "DRAFT_SET", "BLOCKED_USER_DRAFT", "SEND_ATTEMPTED",
+            "QUARANTINED_UNKNOWN"
         )
     }
 }
