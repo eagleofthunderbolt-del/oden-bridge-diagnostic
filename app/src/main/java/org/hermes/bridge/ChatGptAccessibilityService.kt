@@ -1837,8 +1837,8 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val message = "ODIN_HEARTBEAT id=" + requestId +
             " status=RUNNING time=" + formatTimestamp(dueAt) + " monitoring=ACTIVE"
         val heartbeatIdentity = heartbeatOperationIdentity(requestId)
-        if (!reserveAndStageLedgerOperation(heartbeatIdentity, message)) {
-            defer("LEDGER_RESERVATION_OR_STAGE_FAILED")
+        if (!reserveLedgerOperation(heartbeatIdentity)) {
+            defer("LEDGER_RESERVATION_FAILED")
             return
         }
         val pendingSaved = prefs.edit()
@@ -1849,8 +1849,8 @@ class ChatGptAccessibilityService : AccessibilityService() {
             .putString("pending_action_stage", "SETTING_DRAFT")
             .putLong("pending_action_detected_time", now)
             .commit()
-        if (!pendingSaved) {
-            defer("PENDING_PREFERENCE_COMMIT_FAILED")
+        if (!pendingSaved || !stagePendingLedgerForSend(requestId, "HEARTBEAT", message, prefs)) {
+            defer("PENDING_OR_LEDGER_STAGE_FAILED")
             return
         }
         val freshRoot = findChatGptRoot()
