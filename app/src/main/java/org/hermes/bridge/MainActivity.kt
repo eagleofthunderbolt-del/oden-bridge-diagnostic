@@ -209,9 +209,10 @@ class MainActivity : Activity() {
             !activeId.isNullOrBlank() && !activeResult.isNullOrBlank() &&
             archivedActiveResult != activeResult
         val labels = archived.map { item ->
-            item.requestId + " · " + item.byteLength + " bytes" +
-                (if (item.exported) " · copied" else " · not copied") +
-                (if (item.acknowledged) " · acknowledged" else "")
+            item.requestId + (if (item.result == null) " · INDEXED PAYLOAD MISSING" else
+                " · " + item.byteLength + " bytes" +
+                    (if (item.exported) " · copied" else " · not copied") +
+                    (if (item.acknowledged) " · acknowledged" else ""))
         }.toMutableList()
         if (activeIsUnknown) {
             labels.add(0, activeId + " · active recovery copy · not archived yet")
@@ -232,7 +233,12 @@ class MainActivity : Activity() {
                 } else {
                     val itemIndex = if (activeIsUnknown) index - 1 else index
                     val item = archived[itemIndex]
-                    showQuarantinedPayload(item.requestId, item.result, archived = true)
+                    val payload = item.result
+                    if (payload == null) {
+                        showQuarantinedArchiveIntegrityFailure(item.requestId, expectedArchive = null)
+                    } else {
+                        showQuarantinedPayload(item.requestId, payload, archived = true)
+                    }
                 }
             }
             .setNegativeButton("Close", null)
@@ -242,6 +248,20 @@ class MainActivity : Activity() {
     private fun showQuarantinedPayload(requestId: String, result: String, archived: Boolean) {
         val prefs = getSharedPreferences(ChatGptAccessibilityService.PREFS_NAME, MODE_PRIVATE)
         val store = QuarantinedPayloadStore(prefs)
+        val ledger = try { OperationLedger(applicationContext) } catch (_: Exception) {
+            Toast.makeText(this, "Could not open the permanent ledger. Payload is not displayed.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val snapshot = ledger.snapshot(requestId)
+        val validRoot = snapshot?.rootState == OperationRootState.QUARANTINED_UNKNOWN ||
+            snapshot?.rootState == OperationRootState.UNKNOWN_ACKNOWLEDGED
+        val exactPayload = validRoot && ledger.matchesSavedResult(requestId, result)
+        ledger.close()
+        if (!exactPayload) {
+            if (archived) showQuarantinedArchiveIntegrityFailure(requestId, result)
+            else Toast.makeText(this, "Active recovery bytes do not match the permanent ledger. Nothing was copied or deleted.", Toast.LENGTH_LONG).show()
+            return
+        }
         val builder = AlertDialog.Builder(this)
             .setTitle("Uncertain send: $requestId")
             .setMessage(result)
@@ -310,6 +330,85 @@ class MainActivity : Activity() {
             }
         }
         builder.show()
+    }
+
+    private fun showQuarantinedArchiveIntegrityFailure(
+        requestId: String,
+        expectedArchive: String?
+    ) {
+        val prefs = getSharedPreferences(ChatGptAccessibilityService.PREFS_NAME, MODE_PRIVATE)
+        val activeId = prefs.getString("pending_action_id", null)
+        val activeResult = prefs.getString("pending_action_result", null)
+        val activeGeneration = prefs.getInt("pending_action_attempt_generation", -1)
+        val activeIdentityDigest = prefs.getString("pending_action_identity_digest", null)
+        val activeStage = prefs.getString("pending_action_stage", null)
+        val ledger = try { OperationLedger(applicationContext) } catch (_: Exception) {
+            Toast.makeText(this, "Ledger unavailable. The suspect archive was left untouched.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val snapshot = ledger.snapshot(requestId)
+        val activeIsAuthoritative = activeId == requestId &&
+            activeStage == "QUARANTINED_UNKNOWN" &&
+            !activeResult.isNullOrBlank() &&
+            snapshot?.rootState == OperationRootState.QUARANTINED_UNKNOWN &&
+            snapshot.identityDigest == activeIdentityDigest &&
+            snapshot.attemptGeneration == activeGeneration &&
+            ledger.matchesSavedResult(requestId, activeResult)
+        ledger.close()
+        if (!activeIsAuthoritative) {
+            Toast.makeText(this,
+                "Archive integrity failed and no independently verified active copy exists. Nothing was displayed, copied, or deleted.",
+                Toast.LENGTH_LONG).show()
+            return
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Archive integrity failure")
+            .setMessage(
+                "The archived bytes do not match the permanent ledger. The active pending copy does match. " +
+                    "Discard only the mismatched archive entry and let Odin archive the verified active bytes? " +
+                    "This does not acknowledge UNKNOWN, release capacity, or change replay protection."
+            )
+            .setPositiveButton("Discard bad archive") { _, _ ->
+                // Re-read every authoritative value immediately before compare-delete.
+                val latestId = prefs.getString("pending_action_id", null)
+                val latestResult = prefs.getString("pending_action_result", null)
+                val latestGeneration = prefs.getInt("pending_action_attempt_generation", -1)
+                val latestIdentity = prefs.getString("pending_action_identity_digest", null)
+                val latestStage = prefs.getString("pending_action_stage", null)
+                val latestLedger = try { OperationLedger(applicationContext) } catch (_: Exception) {
+                    Toast.makeText(this, "Ledger unavailable. Archive was not changed.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val latest = latestLedger.snapshot(requestId)
+                val stillAuthoritative = latestId == requestId &&
+                    latestStage == "QUARANTINED_UNKNOWN" &&
+                    latestResult == activeResult &&
+                    latestGeneration == activeGeneration &&
+                    latestIdentity == activeIdentityDigest &&
+                    latest?.rootState == OperationRootState.QUARANTINED_UNKNOWN &&
+                    latest.identityDigest == latestIdentity &&
+                    latest.attemptGeneration == latestGeneration &&
+                    latestLedger.matchesSavedResult(requestId, latestResult.orEmpty())
+                latestLedger.close()
+                if (!stillAuthoritative || !store.deleteConflictingPayloadIfUnchanged(
+                        requestId, expectedArchive, activeResult!!
+                    )
+                ) {
+                    Toast.makeText(this, "The active copy or archive changed during repair. Nothing was deleted.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                sendBroadcast(
+                    Intent(ChatGptAccessibilityService.ACTION_QUARANTINE_ARCHIVE_CHANGED)
+                        .setPackage(packageName)
+                )
+                Toast.makeText(this,
+                    "Mismatched archive removed. Verified active bytes remain retained while re-archiving is retried.",
+                    Toast.LENGTH_LONG).show()
+                refreshDiagnostics()
+            }
+            .setNegativeButton("Keep blocked", null)
+            .show()
     }
 
     private fun applyUiTheme() {
