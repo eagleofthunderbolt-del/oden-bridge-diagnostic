@@ -337,6 +337,7 @@ class MainActivity : Activity() {
         expectedArchive: String?
     ) {
         val prefs = getSharedPreferences(ChatGptAccessibilityService.PREFS_NAME, MODE_PRIVATE)
+        val store = QuarantinedPayloadStore(prefs)
         val activeId = prefs.getString("pending_action_id", null)
         val activeResult = prefs.getString("pending_action_result", null)
         val activeGeneration = prefs.getInt("pending_action_attempt_generation", -1)
