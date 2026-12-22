@@ -9,21 +9,19 @@ internal enum class PendingRecoveryDraftState {
     BLOCKED
 }
 
+/**
+ * Legacy SharedPreferences fields cannot prove that an attempt stayed before the
+ * dispatch boundary. Confirmation remains disabled until the durable ledger owns
+ * the target identity and attempt history.
+ */
+@Suppress("UNUSED_PARAMETER")
 internal fun canConfirmNotSentRecovery(
     targetId: String,
     pendingId: String?,
     pendingTool: String?,
     pendingStage: String?,
     verificationState: String?
-): Boolean =
-    targetId.isNotBlank() &&
-        pendingId == targetId &&
-        (pendingTool == "DEVICE_TIME" || pendingTool == "DIAGNOSTICS") &&
-        // Legacy SEND_ATTEMPTED means the click boundary may already have been crossed.
-        // Composer state or a user attestation cannot prove that no dispatch occurred.
-        // Only a future ledger-backed, explicitly pre-dispatch state may be eligible.
-        pendingStage == "STAGED_NOT_DISPATCHED" &&
-        verificationState == "PRE_DISPATCH"
+): Boolean = false
 
 internal fun classifyPendingRecoveryDraft(
     draft: String,
