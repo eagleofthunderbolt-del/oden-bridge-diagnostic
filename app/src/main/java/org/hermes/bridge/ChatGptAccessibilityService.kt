@@ -310,11 +310,13 @@ class ChatGptAccessibilityService : AccessibilityService() {
                     "context_handoff_prepared_result_bytes", -1
                 )
                 val preparedMetadataValid =
-                    preparedRequestId == legacyPending.requestId &&
-                    preparedIdentityDigest == snapshot.identityDigest &&
                     preparedSourceGeneration != Int.MIN_VALUE &&
-                    preparedResultDigest == sha256Utf8Hex(preparedResult) &&
-                    preparedResultBytes == preparedResult.toByteArray(Charsets.UTF_8).size &&
+                    isPreparedContextProvenanceValid(
+                        preparedRequestId, legacyPending.requestId,
+                        preparedIdentityDigest, snapshot.identityDigest,
+                        preparedSourceGeneration, preparedResult,
+                        preparedResultDigest, preparedResultBytes
+                    ) &&
                     isPreparedContextAttemptEligible(
                         snapshot.rootState, snapshot.attemptState,
                         snapshot.attemptGeneration, preparedSourceGeneration
