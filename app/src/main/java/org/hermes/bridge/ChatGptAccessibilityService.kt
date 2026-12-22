@@ -694,6 +694,9 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (!operationLedgerReady) return false
         val ledger = operationLedger ?: return false
         val snapshot = ledger.snapshot(requestId) ?: return false
+        if (verified && snapshot.rootState == OperationRootState.VERIFIED_TERMINAL) return true
+        if (!verified && snapshot.rootState == OperationRootState.QUARANTINED_UNKNOWN) return true
+        if (snapshot.rootState != OperationRootState.ACTIVE) return false
         val generation = snapshot.attemptGeneration ?: return false
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (prefs.getString("pending_action_identity_digest", null) != snapshot.identityDigest ||
@@ -2599,6 +2602,19 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (!completeLedgerPending(requestId, result, verified = false)) {
             recordEvent(quarantinedAt, "ACTION_QUARANTINE_BLOCKED", CHATGPT_PACKAGE,
                 "id=" + requestId + " reason=DURABLE_UNKNOWN_COMMIT_FAILED active_slot_retained=true")
+            return
+        }
+        val archive = QuarantinedPayloadStore(prefs).archive(requestId, result)
+        if (archive != QuarantineArchiveResult.STORED &&
+            archive != QuarantineArchiveResult.ALREADY_STORED
+        ) {
+            prefs.edit()
+                .putString("pending_action_stage", "QUARANTINED_UNKNOWN")
+                .putString("pending_action_verification_state", "ARCHIVE_PENDING")
+                .commit()
+            recordEvent(quarantinedAt, "ACTION_QUARANTINE_ARCHIVE_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + requestId + " archive=" + archive.name +
+                    " exact_result_retained_in_active_slot=true automatic_replay=false")
             return
         }
 
