@@ -89,7 +89,8 @@ class OperationIdentityTest {
             requestId = "heartbeat-1",
             origin = OperationOrigin.HEARTBEAT,
             operationType = "HEARTBEAT",
-            toolName = "HEARTBEAT"
+            toolName = "HEARTBEAT",
+            semanticReference = "due-slot:123"
         )
         assertEquals(64, heartbeat.digestHex().length)
         assertThrows(IllegalArgumentException::class.java) {
