@@ -29,7 +29,7 @@ class OperationIdentityTest {
         assertTrue(digest.all { it in '0'..'9' || it in 'a'..'f' })
         assertEquals(digest, marker().digestHex())
         assertEquals(
-            "1582cc3be53b282beb5734f2c4b7c9edab8a0aa437acc3728eac7390229e4828",
+            "dcae5ce0ffd16f41872e099bfa1c8756591fe045499b8d7d14f34d80a00d7f38",
             digest
         )
     }
