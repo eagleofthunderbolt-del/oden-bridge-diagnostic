@@ -134,3 +134,8 @@ See `docs/REGRESSION_BASELINE.md` for version history, device evidence, invarian
 - Commit `22c0c4f7ea15c0209d5c9a4ea003d81b2672a90d` extracts `reserveOperationInTransaction()`. Both ordinary root reservation and updater child reservation now use the same helper under their caller-owned transaction. The child path uses `writableDatabase`, validates migration state and the exact verified UPDATE_SELF parent, then performs identity/capacity admission and child insertion before committing once.
 - Existing Robolectric tests cover verified parent admission, duplicate child idempotency, invalid digest, UNKNOWN parent rejection, and USER_ATTESTED_DELIVERY parent admission. The refactor itself has not yet been executed by CI; no test/build pass is claimed.
 - Current PR head after this change: `22c0c4f7ea15c0209d5c9a4ea003d81b2672a90d` (subject to subsequent documentation/metadata commits).
+
+
+### Updater child transaction failure regression
+- Added `updaterChildInsertFailureRollsBackTheParentValidationTransaction` to `OperationLedgerTest`. It injects a SQLite BEFORE INSERT trigger failure for the child row, expects STORAGE_ERROR, asserts no child row exists, and confirms the USER_ATTESTED_DELIVERY parent remains terminal.
+- Test source commit: `a11f3cf4f48917f249a9a90038b6f52b6a09e9da`. This is source-level coverage only until CI executes it.
