@@ -327,7 +327,7 @@ class OperationLedgerTest {
         val name = "ledger_duplicate_quarantine.db"
         val ledger = newLedgerWithoutBootstrap(name)
         val row = "100|duplicate-q|DEVICE_TIME|SEND_ATTEMPTED|0|90|UNKNOWN_NOT_REPLAYED"
-        assertFalse(ledger.bootstrapLegacyState("$row\\n$row", "", null, 200L))
+        assertFalse(ledger.bootstrapLegacyState("$row\n$row", "", null, 200L))
         assertEquals(
             LedgerAdmission.MIGRATION_BLOCKED,
             ledger.reserveOperation(identity("new-after-duplicate-q"), 201L)
@@ -335,7 +335,7 @@ class OperationLedgerTest {
         ledger.close()
 
         val reopened = OperationLedger(context, name)
-        assertFalse(reopened.bootstrapLegacyState("$row\\n$row", "", null, 202L))
+        assertFalse(reopened.bootstrapLegacyState("$row\n$row", "", null, 202L))
         assertEquals(
             LedgerAdmission.MIGRATION_BLOCKED,
             reopened.reserveOperation(identity("new-after-restart-q"), 203L)
