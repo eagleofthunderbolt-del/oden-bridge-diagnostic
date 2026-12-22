@@ -126,12 +126,12 @@ class OperationIdentityTest {
             origin = OperationOrigin.UPDATER,
             operationType = "UPDATE_REPORT",
             toolName = "UPDATE_SELF_POST",
-            semanticReference = "parent:update-1"
+            semanticReference = "parent:update-1:" + "a".repeat(64)
         )
         assertEquals(64, child.digestHex().length)
         assertNotEquals(
             child.digestHex(),
-            child.copy(semanticReference = "parent:update-2").digestHex()
+            child.copy(semanticReference = "parent:update-2:" + "a".repeat(64)).digestHex()
         )
         assertThrows(IllegalArgumentException::class.java) {
             child.copy(origin = OperationOrigin.MARKER)
