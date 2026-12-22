@@ -1226,7 +1226,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 tool, stage, verificationState, result
             )
         ) {
-            if (composerText.isBlank() && exactResultVisible) {
+            if (composerFound && resultScanComplete && composerText.isBlank() && exactResultVisible) {
                 val verifiedAt = System.currentTimeMillis()
                 if (!completeLedgerPending(requestId, result, verified = true)) {
                     recordEvent(verifiedAt, "ACTION_VERIFICATION_BLOCKED", CHATGPT_PACKAGE,
@@ -1269,7 +1269,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (composerText.isBlank() && exactResultVisible) {
+        if (composerFound && resultScanComplete && composerText.isBlank() && exactResultVisible) {
             val verifiedAt = System.currentTimeMillis()
             if (!completeLedgerPending(requestId, result, verified = true)) {
                 recordEvent(verifiedAt, "ACTION_VERIFICATION_BLOCKED", CHATGPT_PACKAGE,
