@@ -1347,9 +1347,9 @@ class ChatGptAccessibilityService : AccessibilityService() {
             return
         }
         if (prefs.getBoolean("context_handoff_pending", false)) {
-            if (!reserveAndStageLedgerOperation(identity, result)) {
+            if (!reserveLedgerOperation(identity)) {
                 recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_BLOCKED", CHATGPT_PACKAGE,
-                    "id=" + requestId + " reason=LEDGER_STAGE_FAILED_CONTEXT_HANDOFF")
+                    "id=" + requestId + " reason=LEDGER_RESERVATION_FAILED_CONTEXT_HANDOFF")
                 return
             }
             val saved = prefs.edit()
@@ -1685,7 +1685,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 append(snapshot)
             }
             val identity = contextResumeOperationIdentity(requestId, snapshot)
-            if (!reserveAndStageLedgerOperation(identity, continuation)) {
+            if (!reserveLedgerOperation(identity)) {
                 recordEvent(System.currentTimeMillis(), "CONTEXT_RESUME_BLOCKED", CHATGPT_PACKAGE,
                     "id=" + requestId + " reason=LEDGER_ADMISSION_DENIED")
                 return
