@@ -407,6 +407,7 @@ internal class OperationLedger(
         if (identity.origin != OperationOrigin.UPDATER ||
             identity.operationType != "UPDATE_REPORT" ||
             identity.toolName != "UPDATE_SELF_POST" ||
+            identity.requestId != parentRequestId.take(48) + "_post" ||
             identity.semanticReference != "parent:$parentRequestId:$parentIdentityDigest"
         ) return LedgerAdmission.IDENTITY_CONFLICT
         val db = try {
