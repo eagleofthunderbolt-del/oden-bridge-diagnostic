@@ -96,7 +96,6 @@ internal data class OperationIdentity(
         val STABLE_TOKEN_PATTERN = Regex("[A-Z0-9_]{1,40}")
         val HEARTBEAT_REFERENCE_PATTERN = Regex("due-slot:[0-9]{1,20}")
         val UPDATER_PARENT_PATTERN = Regex("parent:[A-Za-z0-9_-]{1,64}:[a-f0-9]{64}")
-        val UPDATER_PARENT_PATTERN = Regex("parent:[A-Za-z0-9_-]{1,64}")
         val DOMAIN_SEPARATOR = "ODIN_OPERATION_IDENTITY".toByteArray(Charsets.US_ASCII)
     }
 }
