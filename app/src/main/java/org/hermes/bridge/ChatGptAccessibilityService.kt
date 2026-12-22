@@ -29,6 +29,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
     @Volatile private var operationLedgerReady = false
     private var operationLedger: OperationLedger? = null
     private var scheduledPendingSendId: String? = null
+    private var scheduledPendingSendGeneration: Int? = null
     private var pendingSendRunnable: Runnable? = null
     private var scheduledPendingVerificationId: String? = null
     private var pendingVerificationRunnable: Runnable? = null
@@ -2175,9 +2176,14 @@ class ChatGptAccessibilityService : AccessibilityService() {
 
         // Accessibility events arrive in bursts. Keep one queued send callback
         // per pending action instead of stacking one callback per event.
-        if (scheduledPendingSendId == id && pendingSendRunnable != null) return
+        if (scheduledPendingSendId == id &&
+            scheduledPendingSendGeneration == capturedGeneration &&
+            pendingSendRunnable != null
+        ) return
         pendingSendRunnable?.let(mainHandler::removeCallbacks)
+        pendingSendRunnable = null
         scheduledPendingSendId = id
+        scheduledPendingSendGeneration = capturedGeneration
         recordEvent(System.currentTimeMillis(), "ACTION_SEND_SCHEDULED", CHATGPT_PACKAGE,
             "id=" + id + " delay_ms=" + delayMs)
 
@@ -2186,6 +2192,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             if (pendingSendRunnable === task) {
                 pendingSendRunnable = null
                 scheduledPendingSendId = null
+                scheduledPendingSendGeneration = null
             }
             if (!prefs.getBoolean(KEY_MONITORING_PAUSED, false) &&
                 isCapturedPendingSendCurrent(
@@ -2399,6 +2406,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         heartbeatRunnable = null
         contextHandoffRetryRunnable = null
         scheduledPendingSendId = null
+        scheduledPendingSendGeneration = null
         super.onDestroy()
     }
 
