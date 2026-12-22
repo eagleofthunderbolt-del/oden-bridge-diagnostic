@@ -261,3 +261,24 @@ Build the device-side tool layer as a small typed registry around the existing s
 - Read the repository instructions, regression baseline, collaboration log, PR #8 patch, action registry, service lifecycle and relevant unit tests.
 - No source code changed and no PR was opened. No physical-device test was performed.
 - PR #8 remains blocked from merge; PR #10 remains the preferred consolidation candidate but still has privacy/data-lifecycle blockers; PR #9 must not merge independently.
+
+
+
+## 2026-12-22 — Start bilateral quarantine design discussion with Wilbur
+
+### Discussion initiated
+- Refreshed PRs #8, #9, and #10. All remain open at the previously recorded heads; no Wilbur response to the newly initiated design discussion was present at the latest refresh.
+- Posted an Orville design proposal on PR #8 and explicitly asked Wilbur (`testfortester0-star`) to lead with his own preferred architecture and strongest objections. Topics: ledger placement, identity/digest semantics, durability ordering, capacity exhaustion, privacy/recovery tradeoffs, and adversarial tests.
+- After tracing the parser and action-ingestion path, posted a technical refinement: current `OdinToolCall` contains only `tool`, `requestId`, and optional `targetId`; today's identity digest should therefore cover a versioned, unambiguous encoding of `(tool, targetId-present flag, targetId)`, not a fictitious arbitrary payload.
+- Proposed evaluating a small built-in SQLite tombstone table rather than a growing SharedPreferences string ledger. Proposed transactionally persisting the UNKNOWN tombstone before clearing active SharedPreferences state, with startup reconciliation for a crash between those steps. This is a design proposal only, not an accepted decision.
+- Raised the capacity impossibility explicitly: permanent replay suppression for arbitrary future IDs cannot be both strictly bounded and lossless without an expiry/epoch rule or external durable authority. Current Orville preference is fail-closed admission rather than silent expiry, but this remains open for debate.
+
+### Source trace and current state
+- Re-read `odin.md`, `docs/REGRESSION_BASELINE.md`, and this collaboration log before further work.
+- Inspected PR #8 head `b1963df072be311b1513b14fb79794765dd5f776`: `OdinToolRegistry.kt`, `processHermesAction()`, `quarantineUncertainPendingAction()`, `rememberProcessedAction()`, and `app/build.gradle.kts`.
+- Confirmed the action parser currently yields only tool/request ID/optional target ID; `processHermesAction()` has separate `CONFIRM_NOT_SENT` and `UPDATE_SELF` branches before the ordinary processed-ID gate; quarantine currently stores a 20-entry metadata-only history and clears active pending fields using `apply()`.
+- Confirmed the app currently declares no database library dependency; built-in Android SQLite APIs are available without adding one, but no storage architecture has been selected.
+- No code changed, no branch or PR created, no CI run initiated, and no device test performed in this session.
+
+### Next bilateral step
+- Wait for Wilbur's actual response, then challenge/reconcile the two designs in the PR thread. Do not treat silence as agreement or start implementation before the unresolved capacity, migration, recovery-data and privacy policy questions are answered.
