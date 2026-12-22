@@ -36,6 +36,13 @@ internal fun isCapturedAttemptGenerationCurrent(
     currentGeneration: Int?
 ): Boolean = currentGeneration == capturedGeneration
 
+internal fun isUserAttestationWithinTtl(
+    submittedAt: Long,
+    now: Long,
+    ttlMs: Long
+): Boolean = submittedAt > 0L && ttlMs > 0L && now >= submittedAt &&
+    now - submittedAt < ttlMs
+
 /**
  * A prepared context result may reconcile only against the exact source generation
  * or its single staged successor. Any dispatch/terminal state is irreversible.
