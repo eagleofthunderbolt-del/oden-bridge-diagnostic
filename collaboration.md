@@ -252,3 +252,10 @@ Build the device-side tool layer as a small typed registry around the existing s
 ### CONFIRM_NOT_SENT implementation boundary
 - The service currently records CONFIRM_NOT_SENT as a permanent REJECTED_TERMINAL command identity and logs `ONE_SHOT_RECOVERY_NOT_ENABLED`. It does not invoke the former preference-only resend path.
 - The append-only one-shot authorization / new attempt-generation design remains a future feature, not implemented in this patch. This is an intentional fail-closed interim choice. Implementing it requires a durable authorization table, exact root/result binding, atomic single-use consumption, command-ID replay protection and adversarial concurrency/restart tests. Do not describe the recovery feature as implemented.
+
+
+### Additional updater admission and restart checks
+- `reserveUpdaterChildOperation()` now enforces the full parent binding inside the ledger: parent request ID, parent identity digest, VERIFIED_TERMINAL state, MARKER origin, MARKER_ACTION type, and UPDATE_SELF tool. Child request ID must equal the bounded `<parent-prefix>_post` form. The parent is immutable once verified, so the read-before-child-reservation ordering cannot race a parent state regression.
+- `UpdateManager.stagePostUpdateReport()` persists the full parent request ID separately from the bounded child ID. Queue admission validates that relationship and includes the parent digest in the child identity. Legacy post-update reports without a verifiable parent remain blocked.
+- Startup now reserves a legacy in-flight UPDATE_SELF root when preferences say CHECKING_RELEASE but no initial report is pending. Repeated processed updater markers without any ledger root are recorded as rejected identities rather than leaking a fresh unresolved reservation.
+- Added `UpdateManagerIdentityTest` for long parent IDs and bounded child IDs, plus ledger tests for child ID mismatch, parent digest mismatch, and parent-not-yet-verified rejection.
