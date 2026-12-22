@@ -27,6 +27,35 @@ class PendingActionRecoveryTest {
     }
 
     @Test
+    fun preparedContextProvenanceBindsRequestIdentityBytesAndSourceGeneration() {
+        val requestId = "resume-context-1"
+        val identityDigest = "a".repeat(64)
+        val result = "prepared continuation"
+        val resultDigest = sha256Utf8Hex(result)
+        val resultBytes = result.toByteArray(Charsets.UTF_8).size
+        assertTrue(isPreparedContextProvenanceValid(
+            requestId, requestId, identityDigest, identityDigest,
+            3, result, resultDigest, resultBytes
+        ))
+        assertFalse(isPreparedContextProvenanceValid(
+            "other-request", requestId, identityDigest, identityDigest,
+            3, result, resultDigest, resultBytes
+        ))
+        assertFalse(isPreparedContextProvenanceValid(
+            requestId, requestId, "b".repeat(64), identityDigest,
+            3, result, resultDigest, resultBytes
+        ))
+        assertFalse(isPreparedContextProvenanceValid(
+            requestId, requestId, identityDigest, identityDigest,
+            3, result + " changed", resultDigest, resultBytes
+        ))
+        assertFalse(isPreparedContextProvenanceValid(
+            requestId, requestId, identityDigest, identityDigest,
+            -2, result, resultDigest, resultBytes
+        ))
+    }
+
+    @Test
     fun preparedContextCannotRewindDispatchOrTerminalAttempt() {
         assertTrue(isPreparedContextAttemptEligible(
             OperationRootState.ACTIVE, SendAttemptState.STAGED_NOT_DISPATCHED, 2, 1
