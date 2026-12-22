@@ -2358,6 +2358,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             candidates.forEach { it.first.recycle() }
             recordEvent(dispatchIntentAt, "ACTION_SEND_BLOCKED", CHATGPT_PACKAGE,
                 "id=" + id + " reason=POST_COMMIT_FENCE_CHANGED click_invoked=false")
+            schedulePendingVerification(id, 900L)
             return
         }
 
