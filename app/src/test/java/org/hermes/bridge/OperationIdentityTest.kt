@@ -51,18 +51,45 @@ class OperationIdentityTest {
             baseline,
             marker().copy(toolName = "DEVICE_STATUS").digestHex()
         )
-        assertNotEquals(
-            baseline,
-            marker().copy(operationType = "CONTEXT_RESUME").digestHex()
-        )
-        assertNotEquals(
-            baseline,
-            marker().copy(origin = OperationOrigin.CONTEXT_HANDOFF).digestHex()
-        )
+        assertThrows(IllegalArgumentException::class.java) {
+            marker().copy(operationType = "CONTEXT_RESUME")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            marker().copy(origin = OperationOrigin.CONTEXT_HANDOFF)
+        }
         assertNotEquals(
             baseline,
             marker().copy(semanticReference = "generation-2:snapshot-sha256").digestHex()
         )
+    }
+
+    @Test
+    fun contextResumeRequiresItsRegisteredOriginAndSnapshotReference() {
+        val contextIdentity = OperationIdentity(
+            requestId = "context-1",
+            origin = OperationOrigin.CONTEXT_HANDOFF,
+            operationType = "CONTEXT_RESUME",
+            toolName = "CONTEXT_RESUME",
+            semanticReference = "generation:1:snapshot-sha256"
+        )
+        assertEquals(64, contextIdentity.digestHex().length)
+        assertThrows(IllegalArgumentException::class.java) {
+            contextIdentity.copy(semanticReference = null)
+        }
+    }
+
+    @Test
+    fun heartbeatIdentityUsesItsOwnRegisteredNamespace() {
+        val heartbeat = OperationIdentity(
+            requestId = "heartbeat-1",
+            origin = OperationOrigin.HEARTBEAT,
+            operationType = "HEARTBEAT",
+            toolName = "HEARTBEAT"
+        )
+        assertEquals(64, heartbeat.digestHex().length)
+        assertThrows(IllegalArgumentException::class.java) {
+            heartbeat.copy(toolName = "DEVICE_TIME")
+        }
     }
 
     @Test
