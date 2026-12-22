@@ -19,8 +19,11 @@ internal fun canConfirmNotSentRecovery(
     targetId.isNotBlank() &&
         pendingId == targetId &&
         (pendingTool == "DEVICE_TIME" || pendingTool == "DIAGNOSTICS") &&
-        pendingStage == "SEND_ATTEMPTED" &&
-        verificationState == "UNCERTAIN"
+        // Legacy SEND_ATTEMPTED means the click boundary may already have been crossed.
+        // Composer state or a user attestation cannot prove that no dispatch occurred.
+        // Only a future ledger-backed, explicitly pre-dispatch state may be eligible.
+        pendingStage == "STAGED_NOT_DISPATCHED" &&
+        verificationState == "PRE_DISPATCH"
 
 internal fun classifyPendingRecoveryDraft(
     draft: String,
