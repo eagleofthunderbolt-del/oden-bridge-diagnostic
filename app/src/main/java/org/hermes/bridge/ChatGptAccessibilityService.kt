@@ -119,6 +119,76 @@ class ChatGptAccessibilityService : AccessibilityService() {
             ledger.close()
             return
         }
+        // Recover a generic context continuation whose durable ledger reservation
+        // committed before the active pending SharedPreferences envelope was written.
+        if (legacyPending == null &&
+            prefs.getString("pending_action_id", null) == null &&
+            prefs.getBoolean("context_handoff_pending", false) &&
+            prefs.getBoolean("context_handoff_action_clicked", false)
+        ) {
+            val orphanRequestId = prefs.getString("context_handoff_request_id", null)
+            if (!orphanRequestId.isNullOrBlank()) {
+                val snapshotText = prefs.getString("context_handoff_snapshot", "").orEmpty()
+                val continuation = buildString {
+                    append("resume-odin\\n\\n")
+                    append("The previous ChatGPT conversation reached its context limit. Continue the user's active task using this partial snapshot of the visible conversation. Older messages may be missing.\\n\\n")
+                    append("ODIN_CONTEXT_SNAPSHOT\\n")
+                    append(snapshotText)
+                }
+                val identity = runCatching {
+                    contextResumeOperationIdentity(orphanRequestId, snapshotText)
+                }.getOrNull()
+                if (identity == null) {
+                    recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                        "reason=ORPHAN_CONTEXT_IDENTITY_INVALID")
+                    ledger.close()
+                    return
+                }
+                val admission = ledger.reserveOperation(identity, System.currentTimeMillis())
+                val root = ledger.snapshot(orphanRequestId)
+                if ((admission != LedgerAdmission.CREATED && admission != LedgerAdmission.ALREADY_EXISTS) ||
+                    root == null ||
+                    (root.rootState != OperationRootState.RESERVED &&
+                        root.rootState != OperationRootState.ACTIVE)
+                ) {
+                    recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                        "reason=ORPHAN_CONTEXT_ADMISSION_FAILED outcome=" + admission.name)
+                    ledger.close()
+                    return
+                }
+                val staged = ledger.stageInitialAttempt(identity, continuation, System.currentTimeMillis())
+                if (staged != LedgerTransition.APPLIED && staged != LedgerTransition.ALREADY_APPLIED) {
+                    recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                        "reason=ORPHAN_CONTEXT_STAGE_FAILED outcome=" + staged.name)
+                    ledger.close()
+                    return
+                }
+                val snapshot = ledger.snapshot(orphanRequestId)
+                if (snapshot == null || !ledger.matchesSavedResult(orphanRequestId, continuation)) {
+                    recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                        "reason=ORPHAN_CONTEXT_RESULT_BINDING_FAILED")
+                    ledger.close()
+                    return
+                }
+                val generation = snapshot.attemptGeneration
+                val saved = generation != null && prefs.edit()
+                    .putString("pending_action_id", orphanRequestId)
+                    .putString("pending_action_result", continuation)
+                    .putString("pending_action_tool", "CONTEXT_RESUME")
+                    .putString("pending_action_semantic_reference", identity.semanticReference)
+                    .putString("pending_action_identity_digest", snapshot.identityDigest)
+                    .putInt("pending_action_attempt_generation", generation)
+                    .putString("pending_action_stage", "WAITING_NEW_CHAT")
+                    .putLong("pending_action_detected_time", System.currentTimeMillis())
+                    .commit()
+                if (!saved) {
+                    recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                        "reason=ORPHAN_CONTEXT_ENVELOPE_COMMIT_FAILED")
+                    ledger.close()
+                    return
+                }
+            }
+        }
         if (legacyPending != null && legacyPending.stage != "WAITING_NEW_CHAT" &&
             legacyPending.stage != "SEND_ATTEMPTED"
         ) {
