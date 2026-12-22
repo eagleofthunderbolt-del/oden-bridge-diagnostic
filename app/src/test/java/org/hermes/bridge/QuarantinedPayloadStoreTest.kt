@@ -66,6 +66,8 @@ class QuarantinedPayloadStoreTest {
         val store = QuarantinedPayloadStore(prefs)
         val result = "ODIN_RESULT id=export-1"
         assertEquals(QuarantineArchiveResult.STORED, store.archive("export-1", result))
+        assertFalse(store.deleteAfterExport("export-1"))
+        assertTrue(store.markExported("export-1"))
         assertTrue(store.deleteAfterExport("export-1"))
         assertFalse(store.deleteAfterExport("export-1"))
         assertNull(store.read("export-1"))
