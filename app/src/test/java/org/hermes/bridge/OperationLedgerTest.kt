@@ -436,6 +436,33 @@ class OperationLedgerTest {
     }
 
     @Test
+    fun updaterPostInstallChildHasIndependentPermanentLifecycle() {
+        val ledger = newLedger("ledger_updater_child.db")
+        val child = OperationIdentity(
+            requestId = "update-child_post",
+            origin = OperationOrigin.UPDATER,
+            operationType = "UPDATE_REPORT",
+            toolName = "UPDATE_SELF_POST",
+            semanticReference = "parent:update-child"
+        )
+        val result = "ODIN_RESULT id=update-child_post tool=UPDATE_SELF_POST"
+        assertEquals(LedgerAdmission.CREATED, ledger.reserveOperation(child, 10L))
+        assertEquals(LedgerTransition.APPLIED, ledger.stageInitialAttempt(child, result, 11L))
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.beginDispatch(child.requestId, child.digestHex(), 1, result, 12L)
+        )
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markVerified(child.requestId, 1, result, 13L)
+        )
+        assertEquals(
+            OperationRootState.VERIFIED_TERMINAL,
+            ledger.snapshot(child.requestId)?.rootState
+        )
+    }
+
+    @Test
     fun updaterCallbackEventsAreIdempotentAndRejectConflictsOrStaleGenerations() {
         val ledger = newLedger("ledger_callbacks.db")
         val operation = identity("updater-root", "UPDATE_SELF")
