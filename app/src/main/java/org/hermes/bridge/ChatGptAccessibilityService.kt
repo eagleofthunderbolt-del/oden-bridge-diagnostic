@@ -416,39 +416,40 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val ledger = operationLedger ?: return false
         val snapshot = ledger.snapshot(requestId) ?: return false
         val now = System.currentTimeMillis()
-        val transition = if (snapshot.attemptGeneration != null) {
-            val restaged = ledger.stageContinuationAttempt(
-                requestId,
-                snapshot.identityDigest,
-                snapshot.attemptGeneration,
-                result,
-                now
-            )
-            if (restaged.second != null) {
-                // bindLedgerPending reads the committed latest generation below.
-                restaged.first
-            } else {
-                restaged.first
+        val transition = when {
+            snapshot.identityDigest == "LEGACY_UNVERIFIED" &&
+                snapshot.attemptState == SendAttemptState.AUTHORIZED_NOT_STAGED -> {
+                ledger.stageLegacyAttempt(requestId, result, now)
             }
-        } else {
-            if (snapshot.identityDigest == "LEGACY_UNVERIFIED") return false
-            val identity = when (toolName) {
-                "HEARTBEAT" -> heartbeatOperationIdentity(requestId)
-                "CONTEXT_RESUME" -> {
-                    val reference = prefs.getString("pending_action_semantic_reference", null)
-                        ?: return false
-                    OperationIdentity(
-                        requestId = requestId,
-                        origin = OperationOrigin.CONTEXT_HANDOFF,
-                        operationType = "CONTEXT_RESUME",
-                        toolName = "CONTEXT_RESUME",
-                        semanticReference = reference
-                    )
+            snapshot.attemptGeneration != null -> {
+                ledger.stageContinuationAttempt(
+                    requestId,
+                    snapshot.identityDigest,
+                    snapshot.attemptGeneration,
+                    result,
+                    now
+                ).first
+            }
+            snapshot.identityDigest == "LEGACY_UNVERIFIED" -> return false
+            else -> {
+                val identity = when (toolName) {
+                    "HEARTBEAT" -> heartbeatOperationIdentity(requestId)
+                    "CONTEXT_RESUME" -> {
+                        val reference = prefs.getString("pending_action_semantic_reference", null)
+                            ?: return false
+                        OperationIdentity(
+                            requestId = requestId,
+                            origin = OperationOrigin.CONTEXT_HANDOFF,
+                            operationType = "CONTEXT_RESUME",
+                            toolName = "CONTEXT_RESUME",
+                            semanticReference = reference
+                        )
+                    }
+                    else -> markerOperationIdentity(requestId, toolName) ?: return false
                 }
-                else -> markerOperationIdentity(requestId, toolName) ?: return false
+                if (identity.digestHex() != snapshot.identityDigest) return false
+                ledger.stageInitialAttempt(identity, result, now)
             }
-            if (identity.digestHex() != snapshot.identityDigest) return false
-            ledger.stageInitialAttempt(identity, result, now)
         }
         val staged = transition == LedgerTransition.APPLIED ||
             transition == LedgerTransition.ALREADY_APPLIED
