@@ -186,15 +186,21 @@ internal class OperationLedger(
                 setMigrationBlocked(db, "MALFORMED_QUARANTINE_HISTORY", now)
                 return false
             }
-            if (seenQuarantineIds.add(fields[1])) {
-                legacyQuarantine += Triple(fields[1], fields[2].take(40), fields[3].take(40))
+            if (!seenQuarantineIds.add(fields[1])) {
+                setMigrationBlocked(db, "DUPLICATE_LEGACY_QUARANTINE_ID", now)
+                return false
             }
+            legacyQuarantine += Triple(fields[1], fields[2].take(40), fields[3].take(40))
         }
 
-        val legacyProcessed = processedIds.split(',')
+        val processedTokens = processedIds.split(',')
             .map { it.trim() }
-            .filter { it.isNotEmpty() && it !in protectedProcessedIds }
-            .distinct()
+            .filter { it.isNotEmpty() }
+        if (processedTokens.size != processedTokens.toSet().size) {
+            setMigrationBlocked(db, "DUPLICATE_LEGACY_PROCESSED_ID", now)
+            return false
+        }
+        val legacyProcessed = processedTokens.filter { it !in protectedProcessedIds }
         if (legacyProcessed.any { !REQUEST_ID_PATTERN.matches(it) }) {
             setMigrationBlocked(db, "MALFORMED_PROCESSED_ID_LIST", now)
             return false
