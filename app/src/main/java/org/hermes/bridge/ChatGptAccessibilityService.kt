@@ -480,7 +480,11 @@ class ChatGptAccessibilityService : AccessibilityService() {
             val receiverFilter = IntentFilter(ACTION_HEARTBEAT_SETTING_CHANGED).apply {
                 addAction(ACTION_QUARANTINE_ARCHIVE_CHANGED)
             }
-            registerReceiver(heartbeatSettingReceiver, receiverFilter)
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(heartbeatSettingReceiver, receiverFilter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(heartbeatSettingReceiver, receiverFilter)
+            }
             heartbeatSettingReceiverRegistered = true
         }
         heartbeatRunnable?.let(mainHandler::removeCallbacks)
