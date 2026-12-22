@@ -115,6 +115,39 @@ class OperationLedgerTest {
     }
 
     @Test
+    fun updaterPostInstallChildAcceptsExplicitlyUserAttestedParent() {
+        val ledger = newLedger("ledger_updater_user_attested_parent.db")
+        val parent = identity("update-user-parent", "UPDATE_SELF")
+        val parentResult = "ODIN_RESULT id=update-user-parent tool=UPDATE_SELF"
+        stageAndBegin(ledger, parent, parentResult, 100L)
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markAwaitingUserConfirmation(
+                parent.requestId, parent.digestHex(), 1, parentResult, 103L
+            )
+        )
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markUserAttestedDelivery(
+                parent.requestId, parent.digestHex(), 1, parentResult, 104L
+            )
+        )
+        val child = OperationIdentity(
+            requestId = "update-user-parent_post",
+            origin = OperationOrigin.UPDATER,
+            operationType = "UPDATE_REPORT",
+            toolName = "UPDATE_SELF_POST",
+            semanticReference = "parent:update-user-parent:" + parent.digestHex()
+        )
+        assertEquals(
+            LedgerAdmission.CREATED,
+            ledger.reserveUpdaterChildOperation(
+                child, parent.requestId, parent.digestHex(), 105L
+            )
+        )
+    }
+
+    @Test
     fun unknownOperationCannotBeRevivedByUserAttestation() {
         val ledger = newLedger("ledger_user_attested_unknown.db")
         val operation = identity("user-attested-unknown")
