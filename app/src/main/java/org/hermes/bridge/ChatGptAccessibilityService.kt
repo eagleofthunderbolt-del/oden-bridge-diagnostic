@@ -1129,10 +1129,9 @@ class ChatGptAccessibilityService : AccessibilityService() {
         }
         val draft = try { composer.text?.toString().orEmpty() } finally { composer.recycle() }
         if (draft.isNotBlank()) {
-            val rejected = operationLedger?.recordRejectedCommand(identity, System.currentTimeMillis())
             prefs.edit().putString("updater_status_delivery", "BLOCKED_COMPOSER_NOT_EMPTY").apply()
             recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_BLOCKED", CHATGPT_PACKAGE,
-                "id=" + requestId + " reason=COMPOSER_NOT_EMPTY ledger=" + rejected?.name)
+                "id=" + requestId + " reason=COMPOSER_NOT_EMPTY pending_report_preserved=true")
             return
         }
         if (!reserveAndStageLedgerOperation(identity, result)) {
@@ -2231,6 +2230,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             .remove("pending_action_submit_time")
             .remove("pending_action_identity_digest")
             .remove("pending_action_attempt_generation")
+            .remove("pending_action_semantic_reference")
             .remove("pending_action_detected_time")
             .remove("pending_action_verification_state")
             .remove("pending_action_retry_count")
@@ -2259,6 +2259,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         edit.remove("pending_action_id").remove("pending_action_result")
             .remove("pending_action_tool").remove("pending_action_stage").remove("pending_action_submit_time")
             .remove("pending_action_identity_digest").remove("pending_action_attempt_generation")
+            .remove("pending_action_semantic_reference")
             .remove("pending_action_diagnostics_recovery_checked")
             .remove("pending_action_verification_state").remove("pending_action_retry_count")
             .remove("pending_action_last_attempt")
