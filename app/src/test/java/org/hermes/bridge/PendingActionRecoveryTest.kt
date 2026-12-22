@@ -50,11 +50,11 @@ class PendingActionRecoveryTest {
     }
 
     @Test
-    fun recoveryRequiresExactProvenPreDispatchDeviceTimeOrDiagnosticsAction() {
-        assertTrue(canConfirmNotSentRecovery(
+    fun legacyPreferenceStateNeverAuthorizesNotSentRecovery() {
+        assertFalse(canConfirmNotSentRecovery(
             "pending-1", "pending-1", "DEVICE_TIME", "STAGED_NOT_DISPATCHED", "PRE_DISPATCH"
         ))
-        assertTrue(canConfirmNotSentRecovery(
+        assertFalse(canConfirmNotSentRecovery(
             "pending-1", "pending-1", "DIAGNOSTICS", "STAGED_NOT_DISPATCHED", "PRE_DISPATCH"
         ))
         assertFalse(canConfirmNotSentRecovery(
@@ -67,19 +67,7 @@ class PendingActionRecoveryTest {
             "other-id", "pending-1", "DEVICE_TIME", "SEND_ATTEMPTED", "UNCERTAIN"
         ))
         assertFalse(canConfirmNotSentRecovery(
-            "other-id", "pending-1", "DIAGNOSTICS", "SEND_ATTEMPTED", "UNCERTAIN"
-        ))
-        assertFalse(canConfirmNotSentRecovery(
             "pending-1", "pending-1", "UPDATE_SELF", "SEND_ATTEMPTED", "UNCERTAIN"
-        ))
-        assertFalse(canConfirmNotSentRecovery(
-            "pending-1", "pending-1", "DEVICE_STATUS", "SEND_ATTEMPTED", "UNCERTAIN"
-        ))
-        assertFalse(canConfirmNotSentRecovery(
-            "pending-1", "pending-1", "DEVICE_TIME", "DRAFT_SET", "UNCERTAIN"
-        ))
-        assertFalse(canConfirmNotSentRecovery(
-            "pending-1", "pending-1", "DIAGNOSTICS", "SEND_ATTEMPTED", "SENT"
         ))
         assertFalse(canConfirmNotSentRecovery(
             "", "pending-1", "DIAGNOSTICS", "SEND_ATTEMPTED", "UNCERTAIN"
