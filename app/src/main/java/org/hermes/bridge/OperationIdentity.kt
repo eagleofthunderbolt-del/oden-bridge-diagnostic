@@ -44,6 +44,23 @@ internal data class OperationIdentity(
             "Semantic reference exceeds its byte limit"
         }
         require(schemaVersion > 0) { "Identity schema version must be positive" }
+        val validPair = when (origin) {
+            OperationOrigin.MARKER -> when (operationType) {
+                "MARKER_ACTION" -> toolName in OdinTool.values()
+                    .filter { it != OdinTool.CONFIRM_NOT_SENT }.map { it.name }
+                    .toSet() && targetId == null
+                "RECOVERY_COMMAND" -> toolName == OdinTool.CONFIRM_NOT_SENT.name &&
+                    targetId != null && targetId.isNotEmpty()
+                else -> false
+            }
+            OperationOrigin.HEARTBEAT ->
+                operationType == "HEARTBEAT" && toolName == "HEARTBEAT" &&
+                    targetId == null && semanticReference == null
+            OperationOrigin.CONTEXT_HANDOFF ->
+                operationType == "CONTEXT_RESUME" && toolName == "CONTEXT_RESUME" &&
+                    targetId == null && !semanticReference.isNullOrBlank()
+        }
+        require(validPair) { "Operation origin/type/tool pairing is not registered" }
     }
 
     fun digestHex(): String {
