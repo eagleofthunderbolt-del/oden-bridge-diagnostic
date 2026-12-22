@@ -23,6 +23,15 @@ internal data class OdinToolCall(
 )
 
 internal object OdinToolRegistry {
+    fun isValidMarkerTarget(toolName: String, targetId: String?): Boolean {
+        val tool = runCatching { OdinTool.valueOf(toolName) }.getOrNull() ?: return false
+        return if (tool == OdinTool.CONFIRM_NOT_SENT) {
+            targetId != null && targetId.matches(Regex("[A-Za-z0-9_-]{1,64}"))
+        } else {
+            targetId == null
+        }
+    }
+
     private val actionPattern = Regex(
         """(?:\[\[ODIN_ACTION:\s*|(?:HERMES|ODIN)_ACTION:\s*)""" +
             """(${OdinTool.values().joinToString("|") { it.name }})""" +
@@ -35,7 +44,9 @@ internal object OdinToolRegistry {
             ?: return null
         val requestId = match.groupValues[2]
         if (requestId.isBlank()) return null
-        return OdinToolCall(tool, requestId, match.groupValues.getOrNull(3)?.ifBlank { null })
+        val targetId = match.groupValues.getOrNull(3)?.ifBlank { null }
+        if ((tool == OdinTool.CONFIRM_NOT_SENT) != (targetId != null)) return null
+        return OdinToolCall(tool, requestId, targetId)
     }
 
     /** Regex fragment that tolerates accessibility text split inside tool names. */
