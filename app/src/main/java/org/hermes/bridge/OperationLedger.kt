@@ -251,7 +251,7 @@ internal class OperationLedger(
             } else if (currentStatus == MIGRATION_BLOCKED) {
                 false
             } else {
-                legacyQuarantine.forEach { (id, tool, stage) ->
+                legacyQuarantine.forEach { (id, tool, _) ->
                     insertLegacyRoot(
                         db, id, tool, "LEGACY_QUARANTINE", OperationRootState.QUARANTINED_UNKNOWN,
                         now, identityByteCount(id, tool)
