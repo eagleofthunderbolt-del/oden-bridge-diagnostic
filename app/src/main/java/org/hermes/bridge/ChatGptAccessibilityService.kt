@@ -848,6 +848,35 @@ class ChatGptAccessibilityService : AccessibilityService() {
             transition == LedgerTransition.ALREADY_APPLIED
     }
 
+    private fun markLedgerAwaitingUserConfirmation(requestId: String, result: String): Boolean {
+        if (!operationLedgerReady) return false
+        val ledger = operationLedger ?: return false
+        val snapshot = ledger.snapshot(requestId) ?: return false
+        if (snapshot.rootState != OperationRootState.ACTIVE ||
+            !ledger.matchesSavedResult(requestId, result)
+        ) return false
+        val generation = snapshot.attemptGeneration ?: return false
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        if (prefs.getString("pending_action_identity_digest", null) != snapshot.identityDigest ||
+            prefs.getInt("pending_action_attempt_generation", -1) != generation
+        ) return false
+        val transition = ledger.markAwaitingUserConfirmation(
+            requestId, snapshot.identityDigest, generation, result, System.currentTimeMillis()
+        )
+        if (transition != LedgerTransition.APPLIED &&
+            transition != LedgerTransition.ALREADY_APPLIED
+        ) return false
+        if (!prefs.edit()
+                .putString("pending_action_verification_state", "AWAITING_USER_CONFIRMATION")
+                .commit()
+        ) return false
+        recordEvent(System.currentTimeMillis(), "ACTION_VISIBLE_RESULT_AWAITING_USER_CONFIRMATION",
+            CHATGPT_PACKAGE, "id=" + requestId +
+                " exact_result_visible=true composer_empty=true destination_attestation_required=true")
+        schedulePendingVerification(requestId, UNCERTAIN_ACTION_TTL_MS)
+        return true
+    }
+
     // Accessibility can emit many content-change callbacks for one visual update.
     // Coalesce them into one bounded scan instead of traversing the UI tree per callback.
     private var pendingAccessibilityPackage = ""
@@ -1276,17 +1305,11 @@ class ChatGptAccessibilityService : AccessibilityService() {
             if (isPositiveDeliveryEvidence(
                     composerFound, resultScanComplete, composerText.isBlank(), exactResultVisible
                 )) {
-                val verifiedAt = System.currentTimeMillis()
-                if (!completeLedgerPending(requestId, result, verified = true)) {
-                    recordEvent(verifiedAt, "ACTION_VERIFICATION_BLOCKED", CHATGPT_PACKAGE,
-                        "id=" + requestId + " reason=DURABLE_TERMINAL_COMMIT_FAILED pending_preserved=true")
-                    return
+                val awaitingAt = System.currentTimeMillis()
+                if (!markLedgerAwaitingUserConfirmation(requestId, result)) {
+                    recordEvent(awaitingAt, "ACTION_VERIFICATION_BLOCKED", CHATGPT_PACKAGE,
+                        "id=" + requestId + " reason=USER_CONFIRMATION_STATE_COMMIT_FAILED pending_preserved=true")
                 }
-                rememberProcessedAction(requestId)
-                clearPendingAction()
-                recordEvent(verifiedAt, "ACTION_DIAGNOSTICS_DELIVERY_RECOVERED", CHATGPT_PACKAGE,
-                    "id=" + requestId +
-                        " composer_empty=true exact_result_visible=true pending_cleared=true resend=false")
                 return
             }
             if (!prefs.getBoolean("pending_action_diagnostics_recovery_checked", false)) {
@@ -1321,22 +1344,15 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (isPositiveDeliveryEvidence(
                 composerFound, resultScanComplete, composerText.isBlank(), exactResultVisible
             )) {
-            val verifiedAt = System.currentTimeMillis()
-            if (!completeLedgerPending(requestId, result, verified = true)) {
-                recordEvent(verifiedAt, "ACTION_VERIFICATION_BLOCKED", CHATGPT_PACKAGE,
-                    "id=" + requestId + " reason=DURABLE_TERMINAL_COMMIT_FAILED pending_preserved=true")
-                return
+            val awaitingAt = System.currentTimeMillis()
+            if (!markLedgerAwaitingUserConfirmation(requestId, result)) {
+                recordEvent(awaitingAt, "ACTION_VERIFICATION_BLOCKED", CHATGPT_PACKAGE,
+                    "id=" + requestId + " reason=USER_CONFIRMATION_STATE_COMMIT_FAILED pending_preserved=true")
             }
-            val detectedAt = prefs.getLong("pending_action_detected_time", 0L)
-            val latency = if (detectedAt > 0L) verifiedAt - detectedAt else -1L
-            rememberProcessedAction(requestId)
-            clearPendingAction()
-            recordEvent(verifiedAt, "ACTION_SEND_VERIFIED", CHATGPT_PACKAGE,
-                "id=" + requestId + " tool=" + tool +
-                    " composer_empty=true exact_result_visible=true detection_to_verified_ms=" + latency)
+            return
             if (tool == "HEARTBEAT") {
                 prefs.edit()
-                    .putLong("heartbeat_last_verified_time", verifiedAt)
+                    .putLong("heartbeat_last_verified_time", awaitingAt)
                     .putLong("heartbeat_next_due_time", verifiedAt + HEARTBEAT_INTERVAL_MS)
                     .putBoolean("heartbeat_due", false)
                     .remove("heartbeat_in_flight_id")
