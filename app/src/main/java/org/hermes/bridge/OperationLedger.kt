@@ -72,6 +72,10 @@ internal class OperationLedger(
     private val maxUnresolvedRoots: Int = MAX_UNRESOLVED_ROOTS
 ) : SQLiteOpenHelper(context.applicationContext, databaseName, null, DATABASE_VERSION) {
 
+    override fun onConfigure(db: SQLiteDatabase) {
+        db.setForeignKeyConstraintsEnabled(true)
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -173,24 +177,28 @@ internal class OperationLedger(
         if (status == MIGRATION_BLOCKED) return false
 
         val legacyQuarantine = ArrayList<Triple<String, String, String>>()
+        val seenQuarantineIds = HashSet<String>()
         for (line in quarantineHistory.lineSequence().filter { it.isNotBlank() }) {
             val fields = line.split('|')
             if (fields.size != 7 || !REQUEST_ID_PATTERN.matches(fields[1])) {
                 setMigrationBlocked(db, "MALFORMED_QUARANTINE_HISTORY", now)
                 return false
             }
-            legacyQuarantine += Triple(fields[1], fields[2].take(40), fields[3].take(40))
+            if (seenQuarantineIds.add(fields[1])) {
+                legacyQuarantine += Triple(fields[1], fields[2].take(40), fields[3].take(40))
+            }
         }
 
         val legacyProcessed = processedIds.split(',')
             .map { it.trim() }
             .filter { it.isNotEmpty() }
+            .distinct()
         if (legacyProcessed.any { !REQUEST_ID_PATTERN.matches(it) }) {
             setMigrationBlocked(db, "MALFORMED_PROCESSED_ID_LIST", now)
             return false
         }
         if (pending != null && (!REQUEST_ID_PATTERN.matches(pending.requestId) ||
-                pending.toolName.isBlank() || pending.result.isBlank() ||
+                !CALLBACK_TOKEN_PATTERN.matches(pending.toolName) || pending.result.isBlank() ||
                 pending.stage !in LEGACY_PENDING_STAGES)
         ) {
             setMigrationBlocked(db, "MALFORMED_ACTIVE_PENDING_OPERATION", now)
@@ -217,7 +225,12 @@ internal class OperationLedger(
         val legacyBytes = legacyQuarantine.sumOf { identityByteCount(it.first, it.second) } +
             legacyProcessed.sumOf { identityByteCount(it, "LEGACY") } +
             (pending?.let { identityByteCount(it.requestId, it.toolName) } ?: 0)
-        if (legacyIds.size > maxPermanentIdentities || legacyBytes > maxIdentityBytes) {
+        val legacyUnresolvedCount = legacyQuarantine.size +
+            if (pending != null && pending.stage != "WAITING_NEW_CHAT") 1 else 0
+        if (legacyIds.size > maxPermanentIdentities ||
+            legacyBytes > maxIdentityBytes ||
+            legacyUnresolvedCount > maxUnresolvedRoots
+        ) {
             setMigrationBlocked(db, "LEGACY_IDENTITY_CAPACITY_EXCEEDED", now)
             return false
         }
