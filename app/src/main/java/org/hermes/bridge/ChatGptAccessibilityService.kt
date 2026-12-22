@@ -1452,7 +1452,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             .putString("pending_action_stage", "SETTING_DRAFT")
             .putLong("pending_action_detected_time", System.currentTimeMillis())
             .commit()
-        if (!pendingSaved || !stagePendingLedgerForSend(requestId, "UPDATE_SELF", result, prefs)) {
+        if (!pendingSaved || !stagePendingLedgerForSend(requestId, identity.toolName, result, prefs)) {
             recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_BLOCKED", CHATGPT_PACKAGE,
                 "id=" + requestId + " reason=PENDING_OR_LEDGER_STAGE_FAILED")
             return
