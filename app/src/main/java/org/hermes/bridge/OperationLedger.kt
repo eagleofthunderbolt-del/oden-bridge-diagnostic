@@ -265,7 +265,9 @@ internal class OperationLedger(
                     )
                 }
                 pending?.let { active ->
-                    val state = if (active.stage == "WAITING_NEW_CHAT") {
+                    val state = if (active.stage == "WAITING_NEW_CHAT" ||
+                        active.stage == "CONTEXT_TRANSFORM_PREPARED"
+                    ) {
                         OperationRootState.RESERVED
                     } else {
                         OperationRootState.ACTIVE
@@ -290,7 +292,8 @@ internal class OperationLedger(
 
                     val attemptState = when (active.stage) {
                         "SEND_ATTEMPTED" -> SendAttemptState.DISPATCH_INTENT
-                        "WAITING_NEW_CHAT", "SETTING_DRAFT", "BLOCKED_USER_DRAFT" ->
+                        "WAITING_NEW_CHAT", "CONTEXT_TRANSFORM_PREPARED",
+                        "SETTING_DRAFT", "BLOCKED_USER_DRAFT" ->
                             SendAttemptState.AUTHORIZED_NOT_STAGED
                         else -> SendAttemptState.STAGED_NOT_DISPATCHED
                     }
@@ -1113,8 +1116,8 @@ internal class OperationLedger(
         private val REQUEST_ID_PATTERN = Regex("[A-Za-z0-9_-]{1,64}")
         private val CALLBACK_TOKEN_PATTERN = Regex("[A-Z0-9_]{1,40}")
         private val LEGACY_PENDING_STAGES = setOf(
-            "WAITING_NEW_CHAT", "SETTING_DRAFT", "DRAFT_SET",
-            "BLOCKED_USER_DRAFT", "SEND_ATTEMPTED"
+            "WAITING_NEW_CHAT", "CONTEXT_TRANSFORM_PREPARED",
+            "SETTING_DRAFT", "DRAFT_SET", "BLOCKED_USER_DRAFT", "SEND_ATTEMPTED"
         )
     }
 }
