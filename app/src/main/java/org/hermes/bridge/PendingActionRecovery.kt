@@ -37,6 +37,29 @@ internal fun isCapturedAttemptGenerationCurrent(
 ): Boolean = currentGeneration == capturedGeneration
 
 /**
+ * A prepared context result may reconcile only against the exact source generation
+ * or its single staged successor. Any dispatch/terminal state is irreversible.
+ */
+internal fun isPreparedContextAttemptEligible(
+    rootState: OperationRootState,
+    attemptState: SendAttemptState?,
+    currentGeneration: Int?,
+    sourceGeneration: Int
+): Boolean {
+    if (sourceGeneration < -1) return false
+    if (rootState == OperationRootState.RESERVED) {
+        return sourceGeneration == -1 && currentGeneration == null && attemptState == null
+    }
+    if (rootState != OperationRootState.ACTIVE) return false
+    return when (currentGeneration) {
+        sourceGeneration -> attemptState == SendAttemptState.AUTHORIZED_NOT_STAGED ||
+            attemptState == SendAttemptState.STAGED_NOT_DISPATCHED
+        sourceGeneration + 1 -> attemptState == SendAttemptState.STAGED_NOT_DISPATCHED
+        else -> false
+    }
+}
+
+/**
  * Legacy SharedPreferences fields cannot prove that an attempt stayed before the
  * dispatch boundary. Confirmation remains disabled until the durable ledger owns
  * the target identity and attempt history.
