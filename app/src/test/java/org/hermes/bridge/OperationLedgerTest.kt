@@ -97,6 +97,14 @@ class OperationLedgerTest {
                 operation.requestId, "f".repeat(64), 1, result, 22L
             )
         )
+        // Callback phase tokens share the historical event table, so the
+        // attestation phase must be reserved against callback pre-emption.
+        assertEquals(
+            LedgerTransition.REJECTED,
+            ledger.recordCallbackEvent(
+                operation.requestId, "USER_ATTESTED_DELIVERY", 1, result, 22L
+            )
+        )
         assertEquals(
             LedgerTransition.APPLIED,
             ledger.markUserAttestedDelivery(
