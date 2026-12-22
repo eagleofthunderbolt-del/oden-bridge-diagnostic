@@ -493,15 +493,21 @@ class MainActivity : Activity() {
             return
         }
         val snapshot = ledger.snapshot(requestId)
-        val activeIsAuthoritative = activeId == requestId &&
+        val activeMatchesLedger = activeId == requestId &&
             activeStage == "QUARANTINED_UNKNOWN" &&
             !activeResult.isNullOrBlank() &&
             snapshot?.rootState == OperationRootState.QUARANTINED_UNKNOWN &&
             snapshot.identityDigest == activeIdentityDigest &&
             snapshot.attemptGeneration == activeGeneration &&
             ledger.matchesSavedResult(requestId, activeResult)
+        val archiveMatchesLedger = !expectedArchive.isNullOrBlank() &&
+            ledger.matchesSavedResult(requestId, expectedArchive)
+        val repairEligible = isQuarantineArchiveRepairEligible(
+            snapshot?.rootState ?: OperationRootState.REJECTED_TERMINAL,
+            activeMatchesLedger, archiveMatchesLedger, activeResult, expectedArchive
+        )
         ledger.close()
-        if (!activeIsAuthoritative) {
+        if (!repairEligible) {
             Toast.makeText(this,
                 "Archive integrity failed and no independently verified active copy exists. Nothing was displayed, copied, or deleted.",
                 Toast.LENGTH_LONG).show()
@@ -527,17 +533,27 @@ class MainActivity : Activity() {
                     return@setPositiveButton
                 }
                 val latest = latestLedger.snapshot(requestId)
-                val stillAuthoritative = latestId == requestId &&
+                val latestArchive = store.read(requestId)
+                val latestActiveMatches = latestId == requestId &&
                     latestStage == "QUARANTINED_UNKNOWN" &&
-                    latestResult == activeResult &&
-                    latestGeneration == activeGeneration &&
-                    latestIdentity == activeIdentityDigest &&
+                    !latestResult.isNullOrBlank() &&
                     latest?.rootState == OperationRootState.QUARANTINED_UNKNOWN &&
                     latest.identityDigest == latestIdentity &&
                     latest.attemptGeneration == latestGeneration &&
-                    latestLedger.matchesSavedResult(requestId, latestResult.orEmpty())
+                    latestLedger.matchesSavedResult(requestId, latestResult)
+                val latestArchiveMatches = !latestArchive.isNullOrBlank() &&
+                    latestLedger.matchesSavedResult(requestId, latestArchive)
+                val stillEligible = latestId == requestId &&
+                    latestResult == activeResult &&
+                    latestGeneration == activeGeneration &&
+                    latestIdentity == activeIdentityDigest &&
+                    latestArchive == expectedArchive &&
+                    isQuarantineArchiveRepairEligible(
+                        latest?.rootState ?: OperationRootState.REJECTED_TERMINAL,
+                        latestActiveMatches, latestArchiveMatches, latestResult, latestArchive
+                    )
                 latestLedger.close()
-                if (!stillAuthoritative || !store.deleteConflictingPayloadIfUnchanged(
+                if (!stillEligible || !store.deleteConflictingPayloadIfUnchanged(
                         requestId, expectedArchive, activeResult!!
                     )
                 ) {
