@@ -2379,6 +2379,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             .remove("pending_action_identity_digest")
             .remove("pending_action_attempt_generation")
             .remove("pending_action_semantic_reference")
+            .remove("context_handoff_prepared_result")
         if (tool == "HEARTBEAT") {
             edit.remove("heartbeat_in_flight_id")
                 .putBoolean("heartbeat_due", false)
@@ -2410,6 +2411,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             .remove("pending_action_identity_digest")
             .remove("pending_action_attempt_generation")
             .remove("pending_action_semantic_reference")
+            .remove("context_handoff_prepared_result")
             .putBoolean("context_handoff_pending", false)
             .putBoolean("context_handoff_action_clicked", false)
             .putBoolean("context_continue_clicked", false)
