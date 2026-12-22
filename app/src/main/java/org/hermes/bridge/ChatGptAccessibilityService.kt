@@ -909,14 +909,13 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 " preference_projection_saved=" + projectionSaved)
         val submittedAt = prefs.getLong("pending_action_submit_time", 0L)
         val elapsed = if (submittedAt > 0L) (awaitingAt - submittedAt).coerceAtLeast(0L) else 0L
-        if (projectionSaved) {
-            schedulePendingVerification(
-                requestId, (UNCERTAIN_ACTION_TTL_MS - elapsed).coerceAtLeast(1000L)
-            )
-        } else {
+        if (!projectionSaved) {
             recordEvent(awaitingAt, "ACTION_USER_ATTESTATION_PROJECTION_FAILED", CHATGPT_PACKAGE,
                 "id=" + requestId + " ledger_state_authoritative=true pending_preserved=true")
         }
+        schedulePendingVerification(
+            requestId, (UNCERTAIN_ACTION_TTL_MS - elapsed).coerceAtLeast(1000L)
+        )
         return projectionSaved
     }
 
@@ -2785,9 +2784,13 @@ class ChatGptAccessibilityService : AccessibilityService() {
     private fun schedulePendingVerification(id: String, delayMs: Long) {
         if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val awaitingInLedger =
+            operationLedger?.snapshot(id)?.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION
         if (prefs.getString("pending_action_id", null) != id ||
             prefs.getString("pending_action_stage", "") != "SEND_ATTEMPTED" ||
-            prefs.getString("pending_action_verification_state", "") == "UNCERTAIN") return
+            (prefs.getString("pending_action_verification_state", "") == "UNCERTAIN" &&
+                !awaitingInLedger)
+        ) return
 
         if (scheduledPendingVerificationId == id && pendingVerificationRunnable != null) return
         pendingVerificationRunnable?.let(mainHandler::removeCallbacks)
