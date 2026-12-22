@@ -120,6 +120,19 @@ class OperationIdentityTest {
     }
 
     @Test
+    fun postUpdateReportHeaderMustMatchExpectedRequestIdExactly() {
+        val expected = "post-report-1"
+        val exact = "ODIN_RESULT id=$expected tool=UPDATE_SELF_POST"
+        assertTrue(isPostUpdateReportHeader(expected, exact, expected))
+        assertFalse(isPostUpdateReportHeader(expected, exact + " altered", expected))
+        assertTrue(isPostUpdateReportIdentityMismatch(expected, exact + " altered", expected))
+        assertFalse(isPostUpdateReportHeader("other-id", exact, expected))
+        assertTrue(isPostUpdateReportIdentityMismatch("other-id", exact, expected))
+        assertTrue(isPostUpdateReportHeader(expected, exact, null))
+        assertFalse(isPostUpdateReportIdentityMismatch(expected, exact, null))
+    }
+
+    @Test
     fun updaterPostInstallReportIsAChildIdentityBoundToItsParent() {
         val child = OperationIdentity(
             requestId = "update-1_post",
