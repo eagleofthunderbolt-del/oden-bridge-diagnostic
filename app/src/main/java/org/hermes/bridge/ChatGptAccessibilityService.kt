@@ -899,20 +899,25 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (transition != LedgerTransition.APPLIED &&
             transition != LedgerTransition.ALREADY_APPLIED
         ) return false
-        if (!prefs.edit()
-                .putString("pending_action_verification_state", "AWAITING_USER_CONFIRMATION")
-                .commit()
-        ) return false
+        val projectionSaved = prefs.edit()
+            .putString("pending_action_verification_state", "AWAITING_USER_CONFIRMATION")
+            .commit()
         val awaitingAt = System.currentTimeMillis()
         recordEvent(awaitingAt, "ACTION_VISIBLE_RESULT_AWAITING_USER_CONFIRMATION",
             CHATGPT_PACKAGE, "id=" + requestId +
-                " exact_result_visible=true composer_empty=true destination_attestation_required=true")
+                " exact_result_visible=true composer_empty=true destination_attestation_required=true" +
+                " preference_projection_saved=" + projectionSaved)
         val submittedAt = prefs.getLong("pending_action_submit_time", 0L)
         val elapsed = if (submittedAt > 0L) (awaitingAt - submittedAt).coerceAtLeast(0L) else 0L
-        schedulePendingVerification(
-            requestId, (UNCERTAIN_ACTION_TTL_MS - elapsed).coerceAtLeast(1000L)
-        )
-        return true
+        if (projectionSaved) {
+            schedulePendingVerification(
+                requestId, (UNCERTAIN_ACTION_TTL_MS - elapsed).coerceAtLeast(1000L)
+            )
+        } else {
+            recordEvent(awaitingAt, "ACTION_USER_ATTESTATION_PROJECTION_FAILED", CHATGPT_PACKAGE,
+                "id=" + requestId + " ledger_state_authoritative=true pending_preserved=true")
+        }
+        return projectionSaved
     }
 
     // Accessibility can emit many content-change callbacks for one visual update.
