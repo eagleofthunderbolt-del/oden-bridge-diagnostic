@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
 import android.content.Context
-import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
@@ -27,9 +26,6 @@ import java.util.Locale
 
 class ChatGptAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var operationLedger: OperationLedger? = null
-    private var operationLedgerReady = false
-    private var ledgerBootstrapFailureLogged = false
     @Volatile private var operationLedgerReady = false
     private var operationLedger: OperationLedger? = null
     private var scheduledPendingSendId: String? = null
@@ -83,12 +79,23 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val pendingTool = prefs.getString("pending_action_tool", null)
         val pendingStage = prefs.getString("pending_action_stage", null)
         val processedIds = prefs.getString("processed_action_ids", "").orEmpty()
-        val protectedIds = setOfNotNull(
-            pendingId,
-            prefs.getString("updater_request_id", null),
-            prefs.getString("updater_initial_report_id", null),
+        val protectedIds = mutableSetOf<String>()
+        pendingId?.let(protectedIds::add)
+        if (prefs.getBoolean("updater_initial_report_pending", false)) {
+            prefs.getString("updater_initial_report_id", null)
+                ?.takeIf { it.isNotBlank() }
+                ?.let(protectedIds::add)
+        }
+        if (prefs.getBoolean("updater_post_update_report_pending", false)) {
             prefs.getString("updater_post_update_report_id", null)
-        )
+                ?.takeIf { it.isNotBlank() }
+                ?.let(protectedIds::add)
+        }
+        if (prefs.getString("updater_phase", "") == "CHECKING_RELEASE") {
+            prefs.getString("updater_request_id", null)
+                ?.takeIf { it.isNotBlank() }
+                ?.let(protectedIds::add)
+        }
         val legacyPending = if (!pendingId.isNullOrBlank() && !pendingResult.isNullOrBlank() &&
             !pendingTool.isNullOrBlank() && !pendingStage.isNullOrBlank()
         ) {
@@ -126,6 +133,29 @@ class ChatGptAccessibilityService : AccessibilityService() {
                     ledger.close()
                     return
                 }
+            }
+        }
+        if (legacyPending != null) {
+            val snapshot = ledger.snapshot(legacyPending.requestId)
+            if (snapshot == null || !ledger.matchesSavedResult(
+                    legacyPending.requestId, legacyPending.result
+                )
+            ) {
+                recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                    "reason=ACTIVE_PENDING_LEDGER_MISMATCH")
+                ledger.close()
+                return
+            }
+            val generation = snapshot.attemptGeneration
+            if (generation == null || !prefs.edit()
+                    .putString("pending_action_identity_digest", snapshot.identityDigest)
+                    .putInt("pending_action_attempt_generation", generation)
+                    .commit()
+            ) {
+                recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                    "reason=ACTIVE_PENDING_LEDGER_BINDING_PERSIST_FAILED")
+                ledger.close()
+                return
             }
         }
         operationLedger = ledger
@@ -191,185 +221,6 @@ class ChatGptAccessibilityService : AccessibilityService() {
             val recoveryStatus = UpdateManager.recoverAfterUpdate(applicationContext)
             prefs.edit().putString("updater_recovery_status", recoveryStatus).apply()
         }
-    }
-
-    private fun initializeOperationLedger(prefs: SharedPreferences): Boolean {
-        operationLedgerReady = false
-        operationLedger?.close()
-        operationLedger = null
-
-        val pendingId = prefs.getString("pending_action_id", null)
-        val pending = pendingId?.let { id ->
-            LegacyPendingOperation(
-                requestId = id,
-                toolName = prefs.getString("pending_action_tool", "").orEmpty(),
-                stage = prefs.getString("pending_action_stage", "").orEmpty(),
-                result = prefs.getString("pending_action_result", "").orEmpty()
-            )
-        }
-        val protectedProcessedIds = mutableSetOf<String>()
-        pendingId?.let(protectedProcessedIds::add)
-        if (prefs.getBoolean("updater_initial_report_pending", false)) {
-            prefs.getString("updater_initial_report_id", null)
-                ?.takeIf { it.isNotBlank() }
-                ?.let(protectedProcessedIds::add)
-        }
-        if (prefs.getBoolean("updater_post_update_report_pending", false)) {
-            prefs.getString("updater_post_update_report_id", null)
-                ?.takeIf { it.isNotBlank() }
-                ?.let(protectedProcessedIds::add)
-        }
-        if (prefs.getString("updater_phase", "") == "CHECKING_RELEASE") {
-            prefs.getString("updater_request_id", null)
-                ?.takeIf { it.isNotBlank() }
-                ?.let(protectedProcessedIds::add)
-        }
-
-        val ledger = try {
-            OperationLedger(applicationContext)
-        } catch (_: Exception) {
-            recordLedgerBootstrapFailure("DATABASE_OPEN_FAILED")
-            return false
-        }
-        val migrated = try {
-            ledger.bootstrapLegacyState(
-                quarantineHistory = prefs.getString("quarantined_pending_actions", "").orEmpty(),
-                processedIds = prefs.getString("processed_action_ids", "").orEmpty(),
-                pending = pending,
-                now = System.currentTimeMillis(),
-                protectedProcessedIds = protectedProcessedIds
-            )
-        } catch (_: Exception) {
-            false
-        }
-        if (!migrated) {
-            ledger.close()
-            recordLedgerBootstrapFailure("LEGACY_MIGRATION_OR_DATABASE_FAILURE")
-            return false
-        }
-
-        if (pending != null) {
-            val snapshot = ledger.snapshot(pending.requestId)
-            if (snapshot == null || !ledger.matchesSavedResult(pending.requestId, pending.result)) {
-                ledger.close()
-                recordLedgerBootstrapFailure("ACTIVE_PENDING_LEDGER_MISMATCH")
-                return false
-            }
-            val generation = snapshot.attemptGeneration
-            if (generation == null || !prefs.edit()
-                    .putString("pending_action_identity_digest", snapshot.identityDigest)
-                    .putInt("pending_action_attempt_generation", generation)
-                    .commit()
-            ) {
-                ledger.close()
-                recordLedgerBootstrapFailure("ACTIVE_PENDING_LEDGER_BINDING_PERSIST_FAILED")
-                return false
-            }
-        }
-
-        operationLedger = ledger
-        operationLedgerReady = true
-        ledgerBootstrapFailureLogged = false
-        return true
-    }
-
-    private fun recordLedgerBootstrapFailure(reason: String) {
-        if (ledgerBootstrapFailureLogged) return
-        ledgerBootstrapFailureLogged = true
-        recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_FAILED", "",
-            "reason=" + reason + " pending_work_disabled=true")
-    }
-
-    private fun markerOperationIdentity(
-        requestId: String,
-        toolName: String,
-        targetId: String? = null
-    ): OperationIdentity? = runCatching {
-        OperationIdentity(
-            requestId = requestId,
-            origin = OperationOrigin.MARKER,
-            operationType = if (toolName == OdinTool.CONFIRM_NOT_SENT.name) "RECOVERY_COMMAND" else "MARKER_ACTION",
-            toolName = toolName,
-            targetId = targetId
-        )
-    }.getOrNull()
-
-    private fun heartbeatOperationIdentity(requestId: String): OperationIdentity =
-        OperationIdentity(
-            requestId = requestId,
-            origin = OperationOrigin.HEARTBEAT,
-            operationType = "HEARTBEAT",
-            toolName = "HEARTBEAT"
-        )
-
-    private fun contextResumeOperationIdentity(
-        requestId: String,
-        snapshot: String
-    ): OperationIdentity = OperationIdentity(
-        requestId = requestId,
-        origin = OperationOrigin.CONTEXT_HANDOFF,
-        operationType = "CONTEXT_RESUME",
-        toolName = "CONTEXT_RESUME",
-        semanticReference = "snapshot-sha256:" + sha256Hex(snapshot)
-    )
-
-    private fun sha256Hex(value: String): String =
-        java.security.MessageDigest.getInstance("SHA-256")
-            .digest(value.toByteArray(Charsets.UTF_8))
-            .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
-
-    private fun reserveLedgerOperation(identity: OperationIdentity): Boolean {
-        if (!operationLedgerReady) return false
-        val ledger = operationLedger ?: return false
-        return when (ledger.reserveOperation(identity, System.currentTimeMillis())) {
-            LedgerAdmission.CREATED, LedgerAdmission.ALREADY_EXISTS -> {
-                val snapshot = ledger.snapshot(identity.requestId) ?: return false
-                snapshot.identityDigest == identity.digestHex() &&
-                    (snapshot.rootState == OperationRootState.RESERVED ||
-                        snapshot.rootState == OperationRootState.ACTIVE)
-            }
-            else -> false
-        }
-    }
-
-    private fun reserveAndStageLedgerOperation(
-        identity: OperationIdentity,
-        result: String
-    ): Boolean {
-        if (!reserveLedgerOperation(identity)) return false
-        val transition = operationLedger?.stageInitialAttempt(
-            identity, result, System.currentTimeMillis()
-        ) ?: return false
-        return transition == LedgerTransition.APPLIED ||
-            transition == LedgerTransition.ALREADY_APPLIED
-    }
-
-    private fun canResumeLedgerPending(requestId: String, result: String): Boolean {
-        if (!operationLedgerReady) return false
-        val ledger = operationLedger ?: return false
-        val snapshot = ledger.snapshot(requestId) ?: return false
-        val generation = snapshot.attemptGeneration ?: return false
-        return ledger.canResumeStagedAttempt(
-            requestId, snapshot.identityDigest, generation, result
-        )
-    }
-
-    private fun completeLedgerPending(
-        requestId: String,
-        result: String,
-        verified: Boolean
-    ): Boolean {
-        if (!operationLedgerReady) return false
-        val ledger = operationLedger ?: return false
-        val snapshot = ledger.snapshot(requestId) ?: return false
-        val generation = snapshot.attemptGeneration ?: return false
-        val transition = if (verified) {
-            ledger.markVerified(requestId, generation, result, System.currentTimeMillis())
-        } else {
-            ledger.markUnknown(requestId, generation, result, System.currentTimeMillis())
-        }
-        return transition == LedgerTransition.APPLIED ||
-            transition == LedgerTransition.ALREADY_APPLIED
     }
 
     // Accessibility can emit many content-change callbacks for one visual update.
@@ -1850,9 +1701,6 @@ class ChatGptAccessibilityService : AccessibilityService() {
         pendingSendRunnable?.let(mainHandler::removeCallbacks)
         pendingVerificationRunnable?.let(mainHandler::removeCallbacks)
         heartbeatRunnable?.let(mainHandler::removeCallbacks)
-        operationLedgerReady = false
-        operationLedger?.close()
-        operationLedger = null
         if (heartbeatSettingReceiverRegistered) {
             unregisterReceiver(heartbeatSettingReceiver)
             heartbeatSettingReceiverRegistered = false
