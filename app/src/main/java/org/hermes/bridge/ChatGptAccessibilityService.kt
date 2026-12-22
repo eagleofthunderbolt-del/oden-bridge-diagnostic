@@ -466,6 +466,20 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 ledger.close()
                 return
             }
+            if (snapshot.rootState == OperationRootState.ACTIVE &&
+                snapshot.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION
+            ) {
+                if (!ledger.matchesSavedResult(legacyPending.requestId, legacyPending.result) ||
+                    !prefs.edit()
+                        .putString("pending_action_verification_state", "AWAITING_USER_CONFIRMATION")
+                        .commit()
+                ) {
+                    recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                        "reason=USER_ATTESTATION_STATE_RECONCILIATION_FAILED")
+                    ledger.close()
+                    return
+                }
+            }
             when (snapshot.rootState) {
                 OperationRootState.VERIFIED_TERMINAL,
                 OperationRootState.USER_ATTESTED_DELIVERY,
