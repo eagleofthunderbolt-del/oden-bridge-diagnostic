@@ -1179,11 +1179,6 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 "id=" + requestId + " reason=COMPOSER_NOT_EMPTY pending_report_preserved=true")
             return
         }
-        if (!reserveAndStageLedgerOperation(identity, result)) {
-            recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_BLOCKED", CHATGPT_PACKAGE,
-                "id=" + requestId + " reason=LEDGER_STAGE_FAILED")
-            return
-        }
         val pendingSaved = prefs.edit()
             .putString("pending_action_id", requestId)
             .putString("pending_action_result", result)
@@ -1191,7 +1186,11 @@ class ChatGptAccessibilityService : AccessibilityService() {
             .putString("pending_action_stage", "SETTING_DRAFT")
             .putLong("pending_action_detected_time", System.currentTimeMillis())
             .commit()
-        if (!pendingSaved) return
+        if (!pendingSaved || !stagePendingLedgerForSend(requestId, "UPDATE_SELF", result, prefs)) {
+            recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + requestId + " reason=PENDING_OR_LEDGER_STAGE_FAILED")
+            return
+        }
         val freshRoot = findChatGptRoot()
         if (freshRoot == null || freshRoot.packageName?.toString() != CHATGPT_PACKAGE) {
             freshRoot?.recycle()
