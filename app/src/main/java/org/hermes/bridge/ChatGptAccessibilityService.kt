@@ -167,13 +167,35 @@ class ChatGptAccessibilityService : AccessibilityService() {
             }
             val identityMatches = snapshot.identityDigest == "LEGACY_UNVERIFIED" ||
                 (expectedIdentity != null && snapshot.identityDigest == expectedIdentity.digestHex())
+            val currentResultMatches = ledger.matchesSavedResult(
+                legacyPending.requestId, legacyPending.result
+            )
+            val preparedContextResult = prefs.getString("context_handoff_prepared_result", null)
+            val preparedResultMatches = !preparedContextResult.isNullOrBlank() &&
+                ledger.matchesSavedResult(legacyPending.requestId, preparedContextResult)
             if (!identityMatches || (!reservedWithoutAttempt &&
-                    !ledger.matchesSavedResult(legacyPending.requestId, legacyPending.result))
+                    !currentResultMatches && !preparedResultMatches)
             ) {
                 recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
                     "reason=ACTIVE_PENDING_LEDGER_MISMATCH")
                 ledger.close()
                 return
+            }
+            if (preparedResultMatches && !preparedContextResult.isNullOrBlank()) {
+                val reconciled = prefs.edit()
+                    .putString("pending_action_result", preparedContextResult)
+                    .putString("pending_action_stage", "SETTING_DRAFT")
+                    .putBoolean("context_handoff_pending", false)
+                    .remove("context_handoff_snapshot")
+                    .remove("context_handoff_old_action_id")
+                    .remove("context_handoff_prepared_result")
+                    .commit()
+                if (!reconciled) {
+                    recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                        "reason=PREPARED_CONTEXT_RESULT_RECONCILIATION_FAILED")
+                    ledger.close()
+                    return
+                }
             }
             if (reservedWithoutAttempt && !deferredHandoff) {
                 if (expectedIdentity == null) {
