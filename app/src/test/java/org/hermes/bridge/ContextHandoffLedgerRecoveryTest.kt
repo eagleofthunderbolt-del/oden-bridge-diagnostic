@@ -144,6 +144,55 @@ class ContextHandoffLedgerRecoveryTest {
     }
 
     @Test
+    fun preparedBytesMatchingDispatchIntentCannotDowngradePendingStage() {
+        val name = "context_prepared_dispatch_intent.db"
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val ledger = newLedger(name)
+        val snapshotText = "source conversation snapshot"
+        val operation = identity("resume-dispatch-guard", snapshotText)
+        val prepared = "prepared continuation with exact bytes"
+
+        assertEquals(LedgerAdmission.CREATED, ledger.reserveOperation(operation, 10L))
+        assertEquals(LedgerTransition.APPLIED, ledger.stageInitialAttempt(operation, prepared, 11L))
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.beginDispatch(operation.requestId, operation.digestHex(), 1, prepared, 12L)
+        )
+        assertTrue(prefs.edit()
+            .putString("pending_action_id", operation.requestId)
+            .putString("pending_action_result", prepared)
+            .putString("pending_action_identity_digest", operation.digestHex())
+            .putInt("pending_action_attempt_generation", 1)
+            .putString("pending_action_stage", "SEND_ATTEMPTED")
+            .putBoolean("context_handoff_pending", true)
+            .putString("context_handoff_prepared_result", prepared)
+            .putString("context_handoff_prepared_request_id", operation.requestId)
+            .putString("context_handoff_prepared_identity_digest", operation.digestHex())
+            .putInt("context_handoff_prepared_source_generation", 1)
+            .putString("context_handoff_prepared_result_digest", sha256Utf8Hex(prepared))
+            .putInt("context_handoff_prepared_result_bytes", prepared.toByteArray(Charsets.UTF_8).size)
+            .commit())
+        ledger.close()
+
+        val reopened = OperationLedger(context, name)
+        databaseNames += name
+        assertTrue(reopened.bootstrapLegacyState("", "", null, 20L))
+        val current = reopened.snapshot(operation.requestId)!!
+        assertTrue(reopened.matchesSavedResult(operation.requestId, prepared))
+        assertEquals(SendAttemptState.DISPATCH_INTENT, current.attemptState)
+        assertFalse(isPreparedContextAttemptEligible(
+            current.rootState, current.attemptState,
+            current.attemptGeneration,
+            prefs.getInt("context_handoff_prepared_source_generation", Int.MIN_VALUE)
+        ))
+        // The rejected startup reconciliation must leave both dispatch evidence
+        // and prepared bytes intact rather than rewriting the slot to SETTING_DRAFT.
+        assertEquals("SEND_ATTEMPTED", prefs.getString("pending_action_stage", null))
+        assertEquals(prepared, prefs.getString("context_handoff_prepared_result", null))
+        reopened.close()
+    }
+
+    @Test
     fun orphanGenericContextRequestIdRecoversReservationAndPendingEnvelope() {
         val name = "context_orphan_request.db"
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
