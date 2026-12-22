@@ -1354,9 +1354,9 @@ class ChatGptAccessibilityService : AccessibilityService() {
         // or ChatGPT has not completed the transition yet.
         val operationIdentity = markerOperationIdentity(requestId, tool) ?: return
         if (prefs.getBoolean("context_handoff_pending", false)) {
-            if (!reserveAndStageLedgerOperation(operationIdentity, result)) {
+            if (!reserveLedgerOperation(operationIdentity)) {
                 recordEvent(System.currentTimeMillis(), "ACTION_BLOCKED", CHATGPT_PACKAGE,
-                    "id=" + requestId + " reason=LEDGER_RESERVATION_OR_STAGE_FAILED")
+                    "id=" + requestId + " reason=LEDGER_RESERVATION_FAILED")
                 return
             }
             val saved = prefs.edit()
@@ -1408,24 +1408,23 @@ class ChatGptAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Reserve identity and exact result bytes before the first composer mutation.
-        if (!reserveAndStageLedgerOperation(operationIdentity, result)) {
+        // Reserve identity first, then durably stage the exact pending envelope
+        // before touching the composer. Startup can finish staging if the process
+        // dies between the preference commit and the SQLite transaction.
+        if (!reserveLedgerOperation(operationIdentity)) {
             composer.recycle()
             recordEvent(System.currentTimeMillis(), "ACTION_BLOCKED", CHATGPT_PACKAGE,
-                "id=" + requestId + " reason=LEDGER_RESERVATION_OR_STAGE_FAILED")
+                "id=" + requestId + " reason=LEDGER_RESERVATION_FAILED")
             return
         }
-        // Save the matching active slot synchronously. A crash after the ledger
-        // commit but before this preference commit leaves an orphan reservation,
-        // never an untracked draft eligible for a click.
         val pendingSaved = prefs.edit().putString("pending_action_id", requestId)
             .putString("pending_action_result", result)
             .putString("pending_action_tool", tool)
             .putString("pending_action_stage", "SETTING_DRAFT").commit()
-        if (!pendingSaved) {
+        if (!pendingSaved || !stagePendingLedgerForSend(requestId, tool, result, prefs)) {
             composer.recycle()
             recordEvent(System.currentTimeMillis(), "ACTION_BLOCKED", CHATGPT_PACKAGE,
-                "id=" + requestId + " reason=PENDING_PREFERENCE_COMMIT_FAILED")
+                "id=" + requestId + " reason=PENDING_OR_LEDGER_STAGE_FAILED")
             return
         }
         val args = Bundle().apply {
