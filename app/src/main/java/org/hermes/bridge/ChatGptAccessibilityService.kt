@@ -1214,6 +1214,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             recordEvent(System.currentTimeMillis(), "UPDATER_CHECK_REQUESTED", CHATGPT_PACKAGE,
                 "id=" + requestId + " source=explicit_chat_action")
             UpdateManager.checkForUpdate(applicationContext) { result ->
+                if (!operationLedgerReady) return@checkForUpdate
                 val latest = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 val phase = if (result.updateReady) "DOWNLOADED_AND_VERIFIED" else
                     if (result.message.contains("up to date", true)) "UP_TO_DATE" else "CHECK_FAILED"
@@ -1225,6 +1226,18 @@ class ChatGptAccessibilityService : AccessibilityService() {
                         append("\nInstallation: Odin will open Android's installer after this status is sent. ")
                         append("You must confirm installation in Android.")
                     }
+                }
+                val callbackEvent = operationLedger?.recordCallbackEvent(
+                    requestId, phase, 1, response, System.currentTimeMillis()
+                ) ?: LedgerTransition.STORAGE_ERROR
+                val rootState = operationLedger?.snapshot(requestId)?.rootState
+                if ((callbackEvent != LedgerTransition.APPLIED &&
+                        callbackEvent != LedgerTransition.ALREADY_APPLIED) ||
+                    (rootState != OperationRootState.RESERVED && rootState != OperationRootState.ACTIVE)
+                ) {
+                    recordEvent(System.currentTimeMillis(), "UPDATER_CALLBACK_REJECTED", CHATGPT_PACKAGE,
+                        "id=" + requestId + " phase=" + phase + " reason=LEDGER_ROOT_NOT_LIVE")
+                    return@checkForUpdate
                 }
                 latest.edit()
                     .putString("updater_status", result.message)
