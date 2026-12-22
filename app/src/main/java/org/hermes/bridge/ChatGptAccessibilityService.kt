@@ -61,6 +61,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
                     pendingSendRunnable?.let(mainHandler::removeCallbacks)
                     pendingSendRunnable = null
                     scheduledPendingSendId = null
+                    scheduledPendingSendGeneration = null
                 }
             }
             recordEvent(System.currentTimeMillis(), "HEARTBEAT_SETTING_CHANGED", "",
@@ -2784,6 +2785,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         pendingSendRunnable?.let(mainHandler::removeCallbacks)
         pendingSendRunnable = null
         scheduledPendingSendId = null
+        scheduledPendingSendGeneration = null
         pendingVerificationRunnable?.let(mainHandler::removeCallbacks)
         pendingVerificationRunnable = null
         scheduledPendingVerificationId = null
