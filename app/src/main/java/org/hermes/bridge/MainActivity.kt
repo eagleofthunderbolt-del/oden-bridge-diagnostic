@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private lateinit var nightModeButton: Button
     private lateinit var heartbeatButton: Button
     private lateinit var quarantineButton: Button
+    private lateinit var confirmDeliveryButton: Button
     private lateinit var rootLayout: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -109,6 +110,11 @@ class MainActivity : Activity() {
             text = "Review uncertain results"
             setOnClickListener { showQuarantinedPayloads() }
         }
+        confirmDeliveryButton = Button(this).apply {
+            text = "No delivery awaiting confirmation"
+            isEnabled = false
+            setOnClickListener { showUserAttestedDeliveryConfirmation() }
+        }
         val clear = Button(this).apply {
             text = "Clear logs…"
             setOnClickListener {
@@ -164,6 +170,9 @@ class MainActivity : Activity() {
         addButtonRow(settings, updateButton)
         addButtonRow(heartbeatButton, refreshButton)
         addButtonRow(copy, clear)
+        buttonGrid.addView(confirmDeliveryButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(0, 4, 0, 4) })
         buttonGrid.addView(quarantineButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { setMargins(0, 4, 0, 4) })
@@ -196,6 +205,100 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(layout) })
         applyUiTheme()
         refreshDiagnostics()
+    }
+
+    private fun showUserAttestedDeliveryConfirmation() {
+        val prefs = getSharedPreferences(ChatGptAccessibilityService.PREFS_NAME, MODE_PRIVATE)
+        val requestId = prefs.getString("pending_action_id", null)
+        val result = prefs.getString("pending_action_result", null)
+        val identityDigest = prefs.getString("pending_action_identity_digest", null)
+        val generation = prefs.getInt("pending_action_attempt_generation", -1)
+        if (requestId.isNullOrBlank() || result.isNullOrBlank() ||
+            identityDigest.isNullOrBlank() || generation <= 0 ||
+            prefs.getString("pending_action_stage", null) != "SEND_ATTEMPTED" ||
+            prefs.getString("pending_action_verification_state", null) != "AWAITING_USER_CONFIRMATION"
+        ) {
+            Toast.makeText(this, "There is no active delivery awaiting confirmation.", Toast.LENGTH_LONG).show()
+            refreshDiagnostics()
+            return
+        }
+        val ledger = try { OperationLedger(applicationContext) } catch (_: Exception) {
+            Toast.makeText(this, "Permanent ledger unavailable. Confirmation is blocked.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val snapshot = ledger.snapshot(requestId)
+        val valid = snapshot?.rootState == OperationRootState.ACTIVE &&
+            snapshot.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION &&
+            snapshot.identityDigest == identityDigest &&
+            snapshot.attemptGeneration == generation &&
+            ledger.matchesSavedResult(requestId, result)
+        ledger.close()
+        if (!valid) {
+            Toast.makeText(this, "The active result no longer matches its durable attempt. Confirmation is blocked.", Toast.LENGTH_LONG).show()
+            refreshDiagnostics()
+            return
+        }
+        val digest = sha256Utf8Hex(result)
+        val byteLength = result.toByteArray(Charsets.UTF_8).size
+        AlertDialog.Builder(this)
+            .setTitle("Confirm delivery in the intended chat")
+            .setMessage(
+                "Odin can see these exact bytes in the currently visible ChatGPT tree, but it cannot prove which conversation they belong to. " +
+                    "Open the intended conversation yourself and visually verify the exact result below before confirming. " +
+                    "This records a USER-ATTESTED delivery, not a system/server receipt. If you cannot verify it, close this dialog; the operation will remain pending and eventually become UNKNOWN without being resent.\n\n" +
+                    "Request ID: " + requestId +
+                    "\nAttempt generation: " + generation +
+                    "\nResult bytes: " + byteLength +
+                    "\nSHA-256: " + digest +
+                    "\n\nExact result:\n" + result
+            )
+            .setPositiveButton("I verified it in the intended chat") { _, _ ->
+                val latestId = prefs.getString("pending_action_id", null)
+                val latestResult = prefs.getString("pending_action_result", null)
+                val latestIdentity = prefs.getString("pending_action_identity_digest", null)
+                val latestGeneration = prefs.getInt("pending_action_attempt_generation", -1)
+                val latestLedger = try { OperationLedger(applicationContext) } catch (_: Exception) {
+                    Toast.makeText(this, "Permanent ledger unavailable. Nothing was attested.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val latest = latestLedger.snapshot(requestId)
+                val stillValid = latestId == requestId &&
+                    latestResult == result &&
+                    latestIdentity == identityDigest &&
+                    latestGeneration == generation &&
+                    prefs.getString("pending_action_stage", null) == "SEND_ATTEMPTED" &&
+                    prefs.getString("pending_action_verification_state", null) == "AWAITING_USER_CONFIRMATION" &&
+                    latest?.rootState == OperationRootState.ACTIVE &&
+                    latest.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION &&
+                    latest.identityDigest == identityDigest &&
+                    latest.attemptGeneration == generation &&
+                    latestLedger.matchesSavedResult(requestId, result)
+                val transition = if (stillValid) {
+                    latestLedger.markUserAttestedDelivery(
+                        requestId, identityDigest, generation, result, System.currentTimeMillis()
+                    )
+                } else {
+                    LedgerTransition.REJECTED
+                }
+                latestLedger.close()
+                if (transition != LedgerTransition.APPLIED &&
+                    transition != LedgerTransition.ALREADY_APPLIED
+                ) {
+                    Toast.makeText(this, "Attestation was rejected because the pending operation changed.", Toast.LENGTH_LONG).show()
+                    refreshDiagnostics()
+                    return@setPositiveButton
+                }
+                sendBroadcast(
+                    Intent(ChatGptAccessibilityService.ACTION_QUARANTINE_ARCHIVE_CHANGED)
+                        .setPackage(packageName)
+                )
+                Toast.makeText(this,
+                    "Recorded USER-ATTESTED delivery. This is not a system-verified receipt.",
+                    Toast.LENGTH_LONG).show()
+                refreshDiagnostics()
+            }
+            .setNegativeButton("I cannot verify", null)
+            .show()
     }
 
     private fun showQuarantinedPayloads() {
@@ -479,6 +582,16 @@ class MainActivity : Activity() {
         val activeUnknown = prefs.getString("pending_action_stage", null) == "QUARANTINED_UNKNOWN" &&
             !activeId.isNullOrBlank() && payloadStore.read(activeId) == null
         quarantineButton.text = "Review uncertain results (${archiveCount + if (activeUnknown) 1 else 0})"
+        val awaitingConfirmation =
+            prefs.getString("pending_action_verification_state", null) == "AWAITING_USER_CONFIRMATION" &&
+            !prefs.getString("pending_action_id", null).isNullOrBlank() &&
+            !prefs.getString("pending_action_result", null).isNullOrBlank()
+        confirmDeliveryButton.isEnabled = awaitingConfirmation
+        confirmDeliveryButton.text = if (awaitingConfirmation) {
+            "Review delivery awaiting your confirmation"
+        } else {
+            "No delivery awaiting confirmation"
+        }
         status.text = "Accessibility service: " +
             (if (enabled) "ENABLED in Android settings" else "OFF") +
             " | Monitoring: " + (if (paused) "PAUSED" else "RUNNING") +
