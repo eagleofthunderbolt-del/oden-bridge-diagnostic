@@ -1406,7 +1406,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val identity = if (isPostUpdateReport) {
             val parentId = prefs.getString("updater_post_update_parent_id", null)
                 ?: requestId.removeSuffix("_post")
-            if (!requestId.endsWith("_post") || requestId.removeSuffix("_post") != parentId) {
+            if (!requestId.endsWith("_post") || requestId != parentId.take(48) + "_post") {
                 recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_BLOCKED", CHATGPT_PACKAGE,
                     "id=" + requestId + " reason=POST_UPDATE_PARENT_BINDING_MISMATCH")
                 return
