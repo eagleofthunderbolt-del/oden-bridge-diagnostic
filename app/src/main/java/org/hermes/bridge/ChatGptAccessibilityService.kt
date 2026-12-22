@@ -396,12 +396,31 @@ class ChatGptAccessibilityService : AccessibilityService() {
             }
             when (snapshot.rootState) {
                 OperationRootState.VERIFIED_TERMINAL,
-                OperationRootState.QUARANTINED_UNKNOWN,
                 OperationRootState.REJECTED_TERMINAL -> {
                     clearPendingAction()
                     recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_TERMINAL_RECONCILED", "",
                         "id=" + legacyPending.requestId + " state=" + snapshot.rootState.name +
                             " stale_pending_slot_cleared=true")
+                }
+                OperationRootState.QUARANTINED_UNKNOWN -> {
+                    val archive = QuarantinedPayloadStore(prefs).archive(
+                        legacyPending.requestId, legacyPending.result
+                    )
+                    if (archive == QuarantineArchiveResult.STORED ||
+                        archive == QuarantineArchiveResult.ALREADY_STORED
+                    ) {
+                        clearPendingAction()
+                    } else {
+                        prefs.edit()
+                            .putString("pending_action_stage", "QUARANTINED_UNKNOWN")
+                            .putString("pending_action_verification_state", "ARCHIVE_PENDING")
+                            .commit()
+                    }
+                    recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_TERMINAL_RECONCILED", "",
+                        "id=" + legacyPending.requestId + " state=QUARANTINED_UNKNOWN archive=" +
+                            archive.name + " active_payload_retained=" +
+                            (archive != QuarantineArchiveResult.STORED &&
+                                archive != QuarantineArchiveResult.ALREADY_STORED))
                 }
                 OperationRootState.ACTIVE -> {
                     if (snapshot.attemptState == SendAttemptState.DISPATCH_INTENT &&
