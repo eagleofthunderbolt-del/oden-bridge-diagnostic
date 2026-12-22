@@ -1096,15 +1096,26 @@ class ChatGptAccessibilityService : AccessibilityService() {
         // Once the exact context-limit UI has been identified, never paste an
         // action result into the old conversation, even while the click is pending
         // or ChatGPT has not completed the transition yet.
+        val operationIdentity = markerOperationIdentity(requestId, tool) ?: return
         if (prefs.getBoolean("context_handoff_pending", false)) {
-            prefs.edit()
+            if (!reserveLedgerOperation(operationIdentity)) {
+                recordEvent(System.currentTimeMillis(), "ACTION_BLOCKED", CHATGPT_PACKAGE,
+                    "id=" + requestId + " reason=LEDGER_ADMISSION_DENIED")
+                return
+            }
+            val saved = prefs.edit()
                 .putString("pending_action_id", requestId)
                 .putString("pending_action_result", result)
                 .putString("pending_action_tool", tool)
                 .putString("pending_action_stage", "WAITING_NEW_CHAT")
-                .apply()
+                .commit()
+            if (!saved) {
+                recordEvent(System.currentTimeMillis(), "ACTION_BLOCKED", CHATGPT_PACKAGE,
+                    "id=" + requestId + " reason=PENDING_PREFERENCE_COMMIT_FAILED")
+                return
+            }
             recordEvent(System.currentTimeMillis(), "ACTION_WAITING_NEW_CHAT", CHATGPT_PACKAGE,
-                "id=" + requestId + " result_saved=true")
+                "id=" + requestId + " result_saved=true ledger_reserved=true")
             return
         } else if (prefs.getBoolean("context_handoff_pending", false)) {
             prefs.edit()
@@ -1132,17 +1143,35 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val composerLayoutDirection = resources.configuration.layoutDirection
         if (existingDraft.isNotBlank()) {
             composer.recycle()
+            val rejected = operationLedger?.recordRejectedCommand(
+                operationIdentity, System.currentTimeMillis()
+            )
             rememberProcessedAction(requestId)
             recordEvent(System.currentTimeMillis(), "ACTION_BLOCKED", CHATGPT_PACKAGE,
-                "id=" + requestId + " reason=COMPOSER_NOT_EMPTY")
+                "id=" + requestId + " reason=COMPOSER_NOT_EMPTY ledger=" + rejected?.name)
             return
         }
 
-        // Save intent before mutating the composer; a service restart can recover this stage.
-        prefs.edit().putString("pending_action_id", requestId)
+        // Reserve identity and exact result bytes before the first composer mutation.
+        if (!reserveAndStageLedgerOperation(operationIdentity, result)) {
+            composer.recycle()
+            recordEvent(System.currentTimeMillis(), "ACTION_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + requestId + " reason=LEDGER_RESERVATION_OR_STAGE_FAILED")
+            return
+        }
+        // Save the matching active slot synchronously. A crash after the ledger
+        // commit but before this preference commit leaves an orphan reservation,
+        // never an untracked draft eligible for a click.
+        val pendingSaved = prefs.edit().putString("pending_action_id", requestId)
             .putString("pending_action_result", result)
             .putString("pending_action_tool", tool)
-            .putString("pending_action_stage", "SETTING_DRAFT").apply()
+            .putString("pending_action_stage", "SETTING_DRAFT").commit()
+        if (!pendingSaved) {
+            composer.recycle()
+            recordEvent(System.currentTimeMillis(), "ACTION_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + requestId + " reason=PENDING_PREFERENCE_COMMIT_FAILED")
+            return
+        }
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, result)
         }
