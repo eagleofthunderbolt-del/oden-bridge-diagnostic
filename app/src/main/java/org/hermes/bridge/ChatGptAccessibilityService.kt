@@ -139,10 +139,16 @@ class ChatGptAccessibilityService : AccessibilityService() {
             }
         }
         if (legacyPending != null) {
-            val snapshot = ledger.snapshot(legacyPending.requestId)
-            val unstagedHandoff = legacyPending.stage == "WAITING_NEW_CHAT" &&
-                snapshot?.rootState == OperationRootState.RESERVED &&
+            var snapshot = ledger.snapshot(legacyPending.requestId)
+            if (snapshot == null) {
+                recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                    "reason=ACTIVE_PENDING_LEDGER_ROOT_MISSING")
+                ledger.close()
+                return
+            }
+            val reservedWithoutAttempt = snapshot.rootState == OperationRootState.RESERVED &&
                 snapshot.attemptGeneration == null
+            val deferredHandoff = legacyPending.stage == "WAITING_NEW_CHAT" && reservedWithoutAttempt
             val expectedIdentity = when (legacyPending.toolName) {
                 "HEARTBEAT" -> heartbeatOperationIdentity(legacyPending.requestId)
                 "CONTEXT_RESUME" -> {
@@ -159,15 +165,44 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 }
                 else -> markerOperationIdentity(legacyPending.requestId, legacyPending.toolName)
             }
-            val identityMatches = snapshot?.identityDigest == "LEGACY_UNVERIFIED" ||
-                (expectedIdentity != null && snapshot?.identityDigest == expectedIdentity.digestHex())
-            val savedResultMatches = unstagedHandoff ||
-                ledger.matchesSavedResult(legacyPending.requestId, legacyPending.result)
-            if (snapshot == null || !identityMatches || !savedResultMatches) {
+            val identityMatches = snapshot.identityDigest == "LEGACY_UNVERIFIED" ||
+                (expectedIdentity != null && snapshot.identityDigest == expectedIdentity.digestHex())
+            if (!identityMatches || (!reservedWithoutAttempt &&
+                    !ledger.matchesSavedResult(legacyPending.requestId, legacyPending.result))
+            ) {
                 recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
                     "reason=ACTIVE_PENDING_LEDGER_MISMATCH")
                 ledger.close()
                 return
+            }
+            if (reservedWithoutAttempt && !deferredHandoff) {
+                if (expectedIdentity == null) {
+                    recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                        "reason=UNSTAGED_PENDING_IDENTITY_UNAVAILABLE")
+                    ledger.close()
+                    return
+                }
+                val staged = ledger.stageInitialAttempt(
+                    expectedIdentity, legacyPending.result, System.currentTimeMillis()
+                )
+                if (staged != LedgerTransition.APPLIED &&
+                    staged != LedgerTransition.ALREADY_APPLIED
+                ) {
+                    recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                        "reason=UNSTAGED_PENDING_RECOVERY_FAILED state=" + staged.name)
+                    ledger.close()
+                    return
+                }
+                snapshot = ledger.snapshot(legacyPending.requestId)
+                if (snapshot == null || !ledger.matchesSavedResult(
+                        legacyPending.requestId, legacyPending.result
+                    )
+                ) {
+                    recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                        "reason=RECOVERED_PENDING_DIGEST_MISMATCH")
+                    ledger.close()
+                    return
+                }
             }
             val bindingEditor = prefs.edit()
                 .putString("pending_action_identity_digest", snapshot.identityDigest)
