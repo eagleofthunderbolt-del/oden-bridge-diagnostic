@@ -811,7 +811,6 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val ledger = operationLedger ?: return
         val snapshot = ledger.snapshot(requestId) ?: return
         if (stage == "SEND_ATTEMPTED" &&
-            prefs.getString("pending_action_verification_state", null) == "AWAITING_USER_CONFIRMATION" &&
             snapshot.rootState == OperationRootState.USER_ATTESTED_DELIVERY &&
             ledger.matchesSavedResult(requestId, result)
         ) {
