@@ -48,9 +48,9 @@ internal data class OperationIdentity(
             OperationOrigin.MARKER -> when (operationType) {
                 "MARKER_ACTION" -> toolName in OdinTool.values()
                     .filter { it != OdinTool.CONFIRM_NOT_SENT }.map { it.name }
-                    .toSet() && targetId == null
+                    .toSet() && targetId == null && semanticReference == null
                 "RECOVERY_COMMAND" -> toolName == OdinTool.CONFIRM_NOT_SENT.name &&
-                    targetId != null && targetId.isNotEmpty()
+                    targetId != null && targetId.isNotEmpty() && semanticReference == null
                 else -> false
             }
             OperationOrigin.HEARTBEAT ->
@@ -96,7 +96,7 @@ private fun DataOutputStream.writeUtf8(value: String) {
     write(bytes)
 }
 
-private fun DataOutputStream.writeNullableUtf8(value: String?) {
+internal fun DataOutputStream.writeNullableUtf8(value: String?) {
     writeBoolean(value != null)
     if (value != null) writeUtf8(value)
 }
