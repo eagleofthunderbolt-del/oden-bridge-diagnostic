@@ -27,6 +27,33 @@ class PendingActionRecoveryTest {
     }
 
     @Test
+    fun archiveRepairRequiresOnlyActiveCopyToMatchUnknownLedgerRoot() {
+        val active = "ledger-exact-result"
+        val corrupt = "corrupt-archive"
+        assertTrue(isQuarantineArchiveRepairEligible(
+            OperationRootState.QUARANTINED_UNKNOWN, true, false, active, corrupt
+        ))
+        assertTrue(isQuarantineArchiveRepairEligible(
+            OperationRootState.QUARANTINED_UNKNOWN, true, false, active, null
+        ))
+        assertFalse(isQuarantineArchiveRepairEligible(
+            OperationRootState.QUARANTINED_UNKNOWN, false, true, corrupt, active
+        ))
+        assertFalse(isQuarantineArchiveRepairEligible(
+            OperationRootState.QUARANTINED_UNKNOWN, false, false, corrupt, "other-corrupt"
+        ))
+        assertFalse(isQuarantineArchiveRepairEligible(
+            OperationRootState.QUARANTINED_UNKNOWN, true, true, active, active
+        ))
+        assertFalse(isQuarantineArchiveRepairEligible(
+            OperationRootState.UNKNOWN_ACKNOWLEDGED, true, false, active, corrupt
+        ))
+        assertFalse(isQuarantineArchiveRepairEligible(
+            OperationRootState.USER_ATTESTED_DELIVERY, true, false, active, corrupt
+        ))
+    }
+
+    @Test
     fun preparedContextProvenanceBindsRequestIdentityBytesAndSourceGeneration() {
         val requestId = "resume-context-1"
         val identityDigest = "a".repeat(64)
