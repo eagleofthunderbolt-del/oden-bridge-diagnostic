@@ -427,6 +427,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             }
             when (snapshot.rootState) {
                 OperationRootState.VERIFIED_TERMINAL,
+                OperationRootState.UNKNOWN_ACKNOWLEDGED,
                 OperationRootState.REJECTED_TERMINAL -> {
                     clearPendingAction()
                     recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_TERMINAL_RECONCILED", "",
@@ -626,6 +627,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
                                 snapshot.attemptState == SendAttemptState.STAGED_NOT_DISPATCHED
                         OperationRootState.VERIFIED_TERMINAL,
                         OperationRootState.QUARANTINED_UNKNOWN,
+                        OperationRootState.UNKNOWN_ACKNOWLEDGED,
                         OperationRootState.REJECTED_TERMINAL -> false
                     }
             }
