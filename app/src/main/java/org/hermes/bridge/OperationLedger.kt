@@ -35,6 +35,7 @@ internal enum class OperationRootState {
 internal enum class SendAttemptState {
     AUTHORIZED_NOT_STAGED,
     STAGED_NOT_DISPATCHED,
+    SUPERSEDED_PRE_DISPATCH,
     DISPATCH_INTENT,
     VERIFIED,
     UNKNOWN
@@ -522,6 +523,95 @@ internal class OperationLedger(
             LedgerTransition.APPLIED
         } catch (_: Exception) {
             LedgerTransition.STORAGE_ERROR
+        } finally {
+            if (db.inTransaction()) db.endTransaction()
+        }
+    }
+
+    @Synchronized
+    fun stageContinuationAttempt(
+        requestId: String,
+        identityDigest: String,
+        currentGeneration: Int,
+        newResult: String,
+        now: Long
+    ): Pair<LedgerTransition, Int?> {
+        val db = try {
+            writableDatabase
+        } catch (_: Exception) {
+            return LedgerTransition.STORAGE_ERROR to null
+        }
+        val newDigest = sha256(newResult)
+        val newBytes = newResult.toByteArray(Charsets.UTF_8).size
+        return try {
+            db.beginTransaction()
+            if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) {
+                return LedgerTransition.REJECTED to null
+            }
+            val root = readRoot(db, requestId) ?: return LedgerTransition.REJECTED to null
+            if (root.identityDigest != identityDigest || root.state != OperationRootState.ACTIVE) {
+                return LedgerTransition.IDENTITY_CONFLICT to null
+            }
+            val current = readAttempt(db, requestId, currentGeneration)
+                ?: return LedgerTransition.REJECTED to null
+            if (current.resultDigest == newDigest && current.resultBytes == newBytes &&
+                current.state == SendAttemptState.STAGED_NOT_DISPATCHED
+            ) {
+                db.setTransactionSuccessful()
+                return LedgerTransition.ALREADY_APPLIED to currentGeneration
+            }
+            if (current.state != SendAttemptState.AUTHORIZED_NOT_STAGED &&
+                current.state != SendAttemptState.STAGED_NOT_DISPATCHED
+            ) return LedgerTransition.REJECTED to null
+
+            val priorDispatch = scalarLong(
+                db,
+                "SELECT COUNT(*) FROM send_attempts WHERE request_id=? AND state IN (?,?,?)",
+                arrayOf(
+                    requestId,
+                    SendAttemptState.DISPATCH_INTENT.name,
+                    SendAttemptState.UNKNOWN.name,
+                    SendAttemptState.VERIFIED.name
+                )
+            )
+            if (priorDispatch > 0L) return LedgerTransition.REJECTED to null
+
+            val nextGeneration = scalarLong(
+                db,
+                "SELECT COALESCE(MAX(generation),0)+1 FROM send_attempts WHERE request_id=?",
+                arrayOf(requestId)
+            ).toInt()
+            val superseded = ContentValues().apply {
+                put("state", SendAttemptState.SUPERSEDED_PRE_DISPATCH.name)
+                put("updated_at", now)
+            }
+            val changed = db.update(
+                TABLE_ATTEMPTS, superseded,
+                "request_id=? AND generation=? AND state=?",
+                arrayOf(requestId, currentGeneration.toString(), current.state.name)
+            )
+            if (changed != 1) return LedgerTransition.REJECTED to null
+
+            val next = ContentValues().apply {
+                put("request_id", requestId)
+                put("generation", nextGeneration)
+                put("state", SendAttemptState.STAGED_NOT_DISPATCHED.name)
+                put("result_digest", newDigest)
+                put("result_bytes", newBytes)
+                put("created_at", now)
+                put("updated_at", now)
+            }
+            db.insertOrThrow(TABLE_ATTEMPTS, null, next)
+            val rootUpdate = ContentValues().apply {
+                put("result_digest", newDigest)
+                put("result_bytes", newBytes)
+                put("updated_at", now)
+            }
+            db.update(TABLE_OPERATIONS, rootUpdate, "request_id=?", arrayOf(requestId))
+            db.setTransactionSuccessful()
+            LedgerTransition.APPLIED to nextGeneration
+        } catch (_: Exception) {
+            LedgerTransition.STORAGE_ERROR to null
         } finally {
             if (db.inTransaction()) db.endTransaction()
         }
