@@ -187,6 +187,8 @@ class QuarantinedPayloadStoreTest {
         ))
         assertEquals(active, prefs.getString("pending_action_result", null))
         assertNull(store.read("repair-active-wins"))
+        assertNull(prefs.getString("quarantined_payload_digest_repair-active-wins", null))
+        assertFalse(prefs.contains("quarantined_payload_bytes_repair-active-wins"))
     }
 
     @Test
