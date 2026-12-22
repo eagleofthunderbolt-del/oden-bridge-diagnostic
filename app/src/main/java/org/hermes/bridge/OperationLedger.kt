@@ -549,7 +549,9 @@ internal class OperationLedger(
                 return LedgerTransition.REJECTED to null
             }
             val root = readRoot(db, requestId) ?: return LedgerTransition.REJECTED to null
-            if (root.identityDigest != identityDigest || root.state != OperationRootState.ACTIVE) {
+            if (root.identityDigest != identityDigest ||
+                (root.state != OperationRootState.RESERVED && root.state != OperationRootState.ACTIVE)
+            ) {
                 return LedgerTransition.IDENTITY_CONFLICT to null
             }
             val current = readAttempt(db, requestId, currentGeneration)
