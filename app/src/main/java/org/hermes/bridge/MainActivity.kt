@@ -251,15 +251,31 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Close", null)
         if (archived) {
-            builder.setNeutralButton("Delete after copy") { _, _ ->
-                if (!store.deleteAfterExport(requestId)) {
+            builder.setNeutralButton("Acknowledge & delete") { _, _ ->
+                val ledger = try { OperationLedger(applicationContext) } catch (_: Exception) { null }
+                val snapshot = ledger?.snapshot(requestId)
+                val acknowledgement = when (snapshot?.rootState) {
+                    OperationRootState.UNKNOWN_ACKNOWLEDGED -> LedgerTransition.ALREADY_APPLIED
+                    OperationRootState.QUARANTINED_UNKNOWN -> ledger.acknowledgeUnknown(
+                        requestId, snapshot.identityDigest, System.currentTimeMillis()
+                    )
+                    else -> LedgerTransition.REJECTED
+                }
+                ledger?.close()
+                if (acknowledgement != LedgerTransition.APPLIED &&
+                    acknowledgement != LedgerTransition.ALREADY_APPLIED
+                ) {
+                    Toast.makeText(this, "Could not acknowledge this unknown operation. Its copy was kept.", Toast.LENGTH_LONG).show()
+                } else if (!store.deleteAfterExport(requestId)) {
                     Toast.makeText(this, "Copy the result before deleting its archived copy.", Toast.LENGTH_LONG).show()
                 } else {
                     sendBroadcast(
                         Intent(ChatGptAccessibilityService.ACTION_QUARANTINE_ARCHIVE_CHANGED)
                             .setPackage(packageName)
                     )
-                    Toast.makeText(this, "Archived copy deleted. Permanent replay protection remains.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this,
+                        "Acknowledged as unknown. Payload deleted; permanent replay tombstone remains.",
+                        Toast.LENGTH_LONG).show()
                     refreshDiagnostics()
                 }
             }
