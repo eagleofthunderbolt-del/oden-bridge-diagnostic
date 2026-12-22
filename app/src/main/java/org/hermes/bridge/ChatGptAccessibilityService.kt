@@ -491,9 +491,15 @@ class ChatGptAccessibilityService : AccessibilityService() {
                             " stale_pending_slot_cleared=true")
                 }
                 OperationRootState.QUARANTINED_UNKNOWN -> {
-                    val archive = QuarantinedPayloadStore(prefs).archive(
-                        legacyPending.requestId, legacyPending.result
-                    )
+                    val archiveDigest = snapshot.resultDigest
+                    val archive = if (archiveDigest == null) {
+                        QuarantineArchiveResult.STORAGE_ERROR
+                    } else {
+                        QuarantinedPayloadStore(prefs).archive(
+                            legacyPending.requestId, legacyPending.result,
+                            archiveDigest, snapshot.resultBytes
+                        )
+                    }
                     if (archive == QuarantineArchiveResult.STORED ||
                         archive == QuarantineArchiveResult.ALREADY_STORED
                     ) {
@@ -834,7 +840,10 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (snapshot.rootState != OperationRootState.QUARANTINED_UNKNOWN ||
             !ledger.matchesSavedResult(requestId, result)
         ) return
-        val archive = QuarantinedPayloadStore(prefs).archive(requestId, result)
+        val archiveDigest = snapshot.resultDigest ?: return
+        val archive = QuarantinedPayloadStore(prefs).archive(
+            requestId, result, archiveDigest, snapshot.resultBytes
+        )
         if (archive == QuarantineArchiveResult.STORED ||
             archive == QuarantineArchiveResult.ALREADY_STORED
         ) {
@@ -2874,7 +2883,18 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 "id=" + requestId + " reason=DURABLE_UNKNOWN_COMMIT_FAILED active_slot_retained=true")
             return
         }
-        val archive = QuarantinedPayloadStore(prefs).archive(requestId, result)
+        val unknownSnapshot = operationLedger?.snapshot(requestId)
+        val archiveDigest = unknownSnapshot?.resultDigest
+        if (unknownSnapshot?.rootState != OperationRootState.QUARANTINED_UNKNOWN ||
+            archiveDigest == null || !operationLedger!!.matchesSavedResult(requestId, result)
+        ) {
+            recordEvent(quarantinedAt, "ACTION_QUARANTINE_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + requestId + " reason=UNKNOWN_LEDGER_RESULT_BINDING_FAILED active_slot_retained=true")
+            return
+        }
+        val archive = QuarantinedPayloadStore(prefs).archive(
+            requestId, result, archiveDigest, unknownSnapshot.resultBytes
+        )
         if (archive != QuarantineArchiveResult.STORED &&
             archive != QuarantineArchiveResult.ALREADY_STORED
         ) {
