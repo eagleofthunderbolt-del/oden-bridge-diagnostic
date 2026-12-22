@@ -96,7 +96,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 ?.takeIf { it.isNotBlank() }
                 ?.let(protectedIds::add)
         }
-        val legacyPending = if (!pendingId.isNullOrBlank() && !pendingResult.isNullOrBlank() &&
+        var legacyPending = if (!pendingId.isNullOrBlank() && !pendingResult.isNullOrBlank() &&
             !pendingTool.isNullOrBlank() && !pendingStage.isNullOrBlank()
         ) {
             LegacyPendingOperation(pendingId, pendingTool, pendingStage, pendingResult)
@@ -146,9 +146,6 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 ledger.close()
                 return
             }
-            val reservedWithoutAttempt = snapshot.rootState == OperationRootState.RESERVED &&
-                snapshot.attemptGeneration == null
-            val deferredHandoff = legacyPending.stage == "WAITING_NEW_CHAT" && reservedWithoutAttempt
             val expectedIdentity = when (legacyPending.toolName) {
                 "HEARTBEAT" -> heartbeatOperationIdentity(legacyPending.requestId)
                 "CONTEXT_RESUME" -> {
@@ -167,65 +164,135 @@ class ChatGptAccessibilityService : AccessibilityService() {
             }
             val identityMatches = snapshot.identityDigest == "LEGACY_UNVERIFIED" ||
                 (expectedIdentity != null && snapshot.identityDigest == expectedIdentity.digestHex())
-            val currentResultMatches = ledger.matchesSavedResult(
-                legacyPending.requestId, legacyPending.result
-            )
-            val preparedContextResult = prefs.getString("context_handoff_prepared_result", null)
-            val preparedResultMatches = !preparedContextResult.isNullOrBlank() &&
-                ledger.matchesSavedResult(legacyPending.requestId, preparedContextResult)
-            if (!identityMatches || (!reservedWithoutAttempt &&
-                    !currentResultMatches && !preparedResultMatches)
-            ) {
+            if (!identityMatches) {
                 recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
-                    "reason=ACTIVE_PENDING_LEDGER_MISMATCH")
+                    "reason=ACTIVE_PENDING_IDENTITY_MISMATCH")
                 ledger.close()
                 return
             }
-            if (preparedResultMatches && !preparedContextResult.isNullOrBlank()) {
-                val reconciled = prefs.edit()
-                    .putString("pending_action_result", preparedContextResult)
+
+            val preparedResult = prefs.getString("context_handoff_prepared_result", null)
+            if (!preparedResult.isNullOrBlank()) {
+                val currentMatches = ledger.matchesSavedResult(
+                    legacyPending.requestId, legacyPending.result
+                )
+                val preparedMatches = ledger.matchesSavedResult(
+                    legacyPending.requestId, preparedResult
+                )
+                val reservedWithoutAttempt = snapshot.rootState == OperationRootState.RESERVED &&
+                    snapshot.attemptGeneration == null
+                if (!preparedMatches) {
+                    if (!currentMatches && !reservedWithoutAttempt) {
+                        recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                            "reason=PREPARED_CONTEXT_BASELINE_MISMATCH")
+                        ledger.close()
+                        return
+                    }
+                    val transition = when {
+                        snapshot.identityDigest == "LEGACY_UNVERIFIED" &&
+                            snapshot.attemptState == SendAttemptState.AUTHORIZED_NOT_STAGED ->
+                            ledger.stageLegacyAttempt(
+                                legacyPending.requestId, preparedResult, System.currentTimeMillis()
+                            )
+                        snapshot.attemptGeneration != null ->
+                            ledger.stageContinuationAttempt(
+                                legacyPending.requestId,
+                                snapshot.identityDigest,
+                                snapshot.attemptGeneration,
+                                preparedResult,
+                                System.currentTimeMillis()
+                            ).first
+                        expectedIdentity != null ->
+                            ledger.stageInitialAttempt(
+                                expectedIdentity, preparedResult, System.currentTimeMillis()
+                            )
+                        else -> LedgerTransition.REJECTED
+                    }
+                    if (transition != LedgerTransition.APPLIED &&
+                        transition != LedgerTransition.ALREADY_APPLIED
+                    ) {
+                        recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                            "reason=PREPARED_CONTEXT_LEDGER_STAGE_FAILED state=" + transition.name)
+                        ledger.close()
+                        return
+                    }
+                    snapshot = ledger.snapshot(legacyPending.requestId)
+                    if (snapshot == null || !ledger.matchesSavedResult(
+                            legacyPending.requestId, preparedResult
+                        )
+                    ) {
+                        recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                            "reason=PREPARED_CONTEXT_DIGEST_MISMATCH")
+                        ledger.close()
+                        return
+                    }
+                }
+                val generation = snapshot.attemptGeneration
+                val finalized = prefs.edit()
+                    .putString("pending_action_result", preparedResult)
                     .putString("pending_action_stage", "SETTING_DRAFT")
+                    .putString("pending_action_identity_digest", snapshot.identityDigest)
                     .putBoolean("context_handoff_pending", false)
                     .remove("context_handoff_snapshot")
                     .remove("context_handoff_old_action_id")
                     .remove("context_handoff_prepared_result")
-                    .commit()
-                if (!reconciled) {
+                if (generation != null) finalized.putInt("pending_action_attempt_generation", generation)
+                else finalized.remove("pending_action_attempt_generation")
+                if (!finalized.commit()) {
                     recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
-                        "reason=PREPARED_CONTEXT_RESULT_RECONCILIATION_FAILED")
+                        "reason=PREPARED_CONTEXT_PREFERENCE_FINALIZE_FAILED")
                     ledger.close()
                     return
                 }
-            }
-            if (reservedWithoutAttempt && !deferredHandoff) {
-                if (expectedIdentity == null) {
-                    recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
-                        "reason=UNSTAGED_PENDING_IDENTITY_UNAVAILABLE")
-                    ledger.close()
-                    return
-                }
-                val staged = ledger.stageInitialAttempt(
-                    expectedIdentity, legacyPending.result, System.currentTimeMillis()
+                legacyPending = legacyPending.copy(
+                    result = preparedResult,
+                    stage = "SETTING_DRAFT"
                 )
-                if (staged != LedgerTransition.APPLIED &&
-                    staged != LedgerTransition.ALREADY_APPLIED
-                ) {
+            } else {
+                val reservedWithoutAttempt = snapshot.rootState == OperationRootState.RESERVED &&
+                    snapshot.attemptGeneration == null
+                val currentMatches = ledger.matchesSavedResult(
+                    legacyPending.requestId, legacyPending.result
+                )
+                val deferredHandoff = legacyPending.stage == "WAITING_NEW_CHAT" &&
+                    reservedWithoutAttempt
+                if (!currentMatches && !deferredHandoff) {
                     recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
-                        "reason=UNSTAGED_PENDING_RECOVERY_FAILED state=" + staged.name)
+                        "reason=ACTIVE_PENDING_RESULT_MISMATCH")
                     ledger.close()
                     return
                 }
-                snapshot = ledger.snapshot(legacyPending.requestId)
-                if (snapshot == null || !ledger.matchesSavedResult(
-                        legacyPending.requestId, legacyPending.result
+                if (reservedWithoutAttempt && !deferredHandoff) {
+                    if (expectedIdentity == null) {
+                        recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                            "reason=UNSTAGED_PENDING_IDENTITY_UNAVAILABLE")
+                        ledger.close()
+                        return
+                    }
+                    val staged = ledger.stageInitialAttempt(
+                        expectedIdentity, legacyPending.result, System.currentTimeMillis()
                     )
-                ) {
-                    recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
-                        "reason=RECOVERED_PENDING_DIGEST_MISMATCH")
-                    ledger.close()
-                    return
+                    if (staged != LedgerTransition.APPLIED &&
+                        staged != LedgerTransition.ALREADY_APPLIED
+                    ) {
+                        recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                            "reason=UNSTAGED_PENDING_RECOVERY_FAILED state=" + staged.name)
+                        ledger.close()
+                        return
+                    }
+                    snapshot = ledger.snapshot(legacyPending.requestId)
+                    if (snapshot == null || !ledger.matchesSavedResult(
+                            legacyPending.requestId, legacyPending.result
+                        )
+                    ) {
+                        recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                            "reason=RECOVERED_PENDING_DIGEST_MISMATCH")
+                        ledger.close()
+                        return
+                    }
                 }
             }
+
             val bindingEditor = prefs.edit()
                 .putString("pending_action_identity_digest", snapshot.identityDigest)
             val generation = snapshot.attemptGeneration
@@ -241,8 +308,6 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 OperationRootState.VERIFIED_TERMINAL,
                 OperationRootState.QUARANTINED_UNKNOWN,
                 OperationRootState.REJECTED_TERMINAL -> {
-                    // A crash may occur after the terminal ledger commit but before
-                    // SharedPreferences cleanup. The permanent root wins.
                     clearPendingAction()
                     recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_TERMINAL_RECONCILED", "",
                         "id=" + legacyPending.requestId + " state=" + snapshot.rootState.name +
