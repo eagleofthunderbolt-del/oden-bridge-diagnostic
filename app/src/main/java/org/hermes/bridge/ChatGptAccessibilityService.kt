@@ -1566,27 +1566,36 @@ class ChatGptAccessibilityService : AccessibilityService() {
             defer("COMPOSER_NOT_EMPTY")
             return
         }
-        val requestId = "heartbeat-" + now
+        val requestId = "heartbeat-" + dueAt
         val message = "ODIN_HEARTBEAT id=" + requestId +
-            " status=RUNNING time=" + formatTimestamp(now) + " monitoring=ACTIVE"
-        prefs.edit()
+            " status=RUNNING time=" + formatTimestamp(dueAt) + " monitoring=ACTIVE"
+        val heartbeatIdentity = heartbeatOperationIdentity(requestId)
+        if (!reserveAndStageLedgerOperation(heartbeatIdentity, message)) {
+            defer("LEDGER_RESERVATION_OR_STAGE_FAILED")
+            return
+        }
+        val pendingSaved = prefs.edit()
             .putString("heartbeat_in_flight_id", requestId)
             .putString("pending_action_id", requestId)
             .putString("pending_action_result", message)
             .putString("pending_action_tool", "HEARTBEAT")
             .putString("pending_action_stage", "SETTING_DRAFT")
             .putLong("pending_action_detected_time", now)
-            .apply()
+            .commit()
+        if (!pendingSaved) {
+            defer("PENDING_PREFERENCE_COMMIT_FAILED")
+            return
+        }
         val freshRoot = findChatGptRoot()
         if (freshRoot == null || freshRoot.packageName?.toString() != CHATGPT_PACKAGE) {
             freshRoot?.recycle()
-            clearPendingAction()
+            prefs.edit().putString("pending_action_stage", "SETTING_DRAFT").apply()
             defer("CHATGPT_ROOT_LOST")
             return
         }
         val freshComposer = findNode(freshRoot) { it.isEditable }
         if (freshComposer == null) {
-            clearPendingAction()
+            prefs.edit().putString("pending_action_stage", "SETTING_DRAFT").apply()
             defer("COMPOSER_DISAPPEARED")
             return
         }
@@ -1596,7 +1605,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val inserted = try { freshComposer.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }
             finally { freshComposer.recycle() }
         if (!inserted) {
-            clearPendingAction()
+            prefs.edit().putString("pending_action_stage", "SETTING_DRAFT").apply()
             defer("SET_TEXT_FAILED")
             return
         }
