@@ -1,0 +1,322 @@
+package org.hermes.bridge
+
+import android.content.Context
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class OperationLedgerTest {
+    private val context: Context = RuntimeEnvironment.getApplication()
+    private val databaseNames = mutableListOf<String>()
+
+    @After
+    fun cleanUp() {
+        databaseNames.forEach(context::deleteDatabase)
+    }
+
+    private fun newLedger(
+        name: String,
+        maxRoots: Int = 4096,
+        maxBytes: Long = 1_048_576L,
+        maxUnresolved: Int = 64
+    ): OperationLedger {
+        databaseNames += name
+        context.deleteDatabase(name)
+        return OperationLedger(context, name, maxRoots, maxBytes, maxUnresolved).also {
+            assertTrue(it.bootstrapLegacyState("", "", null, 1_000L))
+        }
+    }
+
+    private fun identity(
+        requestId: String,
+        toolName: String = "DEVICE_TIME",
+        targetId: String? = null
+    ) = OperationIdentity(
+        requestId = requestId,
+        origin = OperationOrigin.MARKER,
+        operationType = "MARKER_ACTION",
+        toolName = toolName,
+        targetId = targetId
+    )
+
+    private fun stageAndBegin(
+        ledger: OperationLedger,
+        operation: OperationIdentity,
+        result: String,
+        now: Long = 2_000L
+    ) {
+        assertEquals(LedgerAdmission.CREATED, ledger.reserveOperation(operation, now))
+        assertEquals(LedgerTransition.APPLIED, ledger.stageInitialAttempt(operation, result, now + 1))
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.beginDispatch(operation.requestId, operation.digestHex(), 1, result, now + 2)
+        )
+    }
+
+    @Test
+    fun requestIdentityIsPermanentAndChangedDigestConflicts() {
+        val ledger = newLedger("ledger_identity.db")
+        val original = identity("identity-1")
+        assertEquals(LedgerAdmission.CREATED, ledger.reserveOperation(original, 10L))
+        assertEquals(LedgerAdmission.ALREADY_EXISTS, ledger.reserveOperation(original, 11L))
+        assertEquals(
+            LedgerAdmission.IDENTITY_CONFLICT,
+            ledger.reserveOperation(original.copy(toolName = "DEVICE_STATUS"), 12L)
+        )
+    }
+
+    @Test
+    fun dispatchIntentIsOneWayAndUnknownRemainsPermanent() {
+        val ledger = newLedger("ledger_dispatch.db")
+        val operation = identity("dispatch-1")
+        val result = "ODIN_RESULT id=dispatch-1 tool=DEVICE_TIME value=now"
+        stageAndBegin(ledger, operation, result)
+
+        assertFalse(ledger.canResumeStagedAttempt(
+            operation.requestId, operation.digestHex(), 1, result
+        ))
+        assertEquals(
+            LedgerTransition.REJECTED,
+            ledger.beginDispatch(operation.requestId, operation.digestHex(), 1, result, 3_000L)
+        )
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markUnknown(operation.requestId, 1, result, 4_000L)
+        )
+        assertEquals(
+            LedgerAdmission.ALREADY_EXISTS,
+            ledger.reserveOperation(operation, 5_000L)
+        )
+        val snapshot = ledger.snapshot(operation.requestId)
+        assertNotNull(snapshot)
+        assertEquals(OperationRootState.QUARANTINED_UNKNOWN, snapshot?.rootState)
+        assertEquals(SendAttemptState.UNKNOWN, snapshot?.attemptState)
+    }
+
+    @Test
+    fun exactResultDigestIsRequiredAtStageAndDispatchBoundaries() {
+        val ledger = newLedger("ledger_digest.db")
+        val operation = identity("digest-1")
+        val result = "ODIN_RESULT id=digest-1 tool=DEVICE_TIME value=one"
+        assertEquals(LedgerAdmission.CREATED, ledger.reserveOperation(operation, 10L))
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.stageInitialAttempt(operation, result, 11L)
+        )
+        assertEquals(
+            LedgerTransition.REJECTED,
+            ledger.beginDispatch(operation.requestId, operation.digestHex(), 1, "$result changed", 12L)
+        )
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.beginDispatch(operation.requestId, operation.digestHex(), 1, result, 13L)
+        )
+    }
+
+    @Test
+    fun verifiedTerminalReleasesOnlyUnresolvedCapacity() {
+        val ledger = newLedger(
+            "ledger_capacity_verified.db",
+            maxRoots = 2,
+            maxUnresolved = 1
+        )
+        val first = identity("capacity-1")
+        val second = identity("capacity-2")
+        val third = identity("capacity-3")
+        val firstResult = "ODIN_RESULT id=capacity-1"
+        val secondResult = "ODIN_RESULT id=capacity-2"
+
+        stageAndBegin(ledger, first, firstResult)
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markVerified(first.requestId, 1, firstResult, 3_000L)
+        )
+        stageAndBegin(ledger, second, secondResult, 4_000L)
+        assertEquals(
+            LedgerAdmission.CAPACITY_EXHAUSTED,
+            ledger.reserveOperation(third, 5_000L)
+        )
+        assertEquals(
+            OperationRootState.VERIFIED_TERMINAL,
+            ledger.snapshot(first.requestId)?.rootState
+        )
+    }
+
+    @Test
+    fun unknownRootsConsumeUnresolvedCapacity() {
+        val ledger = newLedger(
+            "ledger_capacity_unknown.db",
+            maxRoots = 10,
+            maxUnresolved = 1
+        )
+        val first = identity("unknown-capacity-1")
+        val second = identity("unknown-capacity-2")
+        val result = "ODIN_RESULT id=unknown-capacity-1"
+        stageAndBegin(ledger, first, result)
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markUnknown(first.requestId, 1, result, 3_000L)
+        )
+        assertEquals(
+            LedgerAdmission.CAPACITY_EXHAUSTED,
+            ledger.reserveOperation(second, 4_000L)
+        )
+    }
+
+    @Test
+    fun oldestQuarantineTombstoneSurvivesMoreThanTwentyLaterQuarantines() {
+        val ledger = newLedger("ledger_over_twenty.db", maxUnresolved = 32)
+        val first = identity("quarantine-1")
+        repeat(21) { index ->
+            val operation = identity("quarantine-${index + 1}")
+            val result = "ODIN_RESULT id=${operation.requestId}"
+            stageAndBegin(ledger, operation, result, 10_000L + index * 10L)
+            assertEquals(
+                LedgerTransition.APPLIED,
+                ledger.markUnknown(operation.requestId, 1, result, 10_003L + index * 10L)
+            )
+        }
+        assertEquals(LedgerAdmission.ALREADY_EXISTS, ledger.reserveOperation(first, 99_000L))
+        assertEquals(
+            OperationRootState.QUARANTINED_UNKNOWN,
+            ledger.snapshot(first.requestId)?.rootState
+        )
+    }
+
+    @Test
+    fun ledgerSurvivesCloseAndReopen() {
+        val name = "ledger_restart.db"
+        val operation = identity("restart-1")
+        val result = "ODIN_RESULT id=restart-1"
+        val first = newLedger(name)
+        stageAndBegin(first, operation, result)
+        first.close()
+
+        val reopened = OperationLedger(context, name)
+        databaseNames += name
+        assertTrue(reopened.bootstrapLegacyState("", "", null, 9_000L))
+        assertEquals(
+            OperationRootState.ACTIVE,
+            reopened.snapshot(operation.requestId)?.rootState
+        )
+        assertEquals(
+            SendAttemptState.DISPATCH_INTENT,
+            reopened.snapshot(operation.requestId)?.attemptState
+        )
+        assertFalse(reopened.canResumeStagedAttempt(
+            operation.requestId, operation.digestHex(), 1, result
+        ))
+        reopened.close()
+    }
+
+    @Test
+    fun legacyQuarantineAndProcessedIdsBecomeUnverifiedPermanentTombstones() {
+        val ledger = newLedgerWithoutBootstrap("ledger_legacy.db")
+        val history = "100|old-unknown|DEVICE_TIME|SEND_ATTEMPTED|0|90|UNKNOWN_NOT_REPLAYED"
+        assertTrue(ledger.bootstrapLegacyState(history, "old-done-1,old-done-2", null, 200L))
+        assertEquals(
+            LedgerAdmission.LEGACY_BLOCKED,
+            ledger.reserveOperation(identity("old-unknown"), 201L)
+        )
+        assertEquals(
+            LedgerAdmission.LEGACY_BLOCKED,
+            ledger.reserveOperation(identity("old-done-1"), 202L)
+        )
+        assertEquals(
+            OperationRootState.QUARANTINED_UNKNOWN,
+            ledger.snapshot("old-unknown")?.rootState
+        )
+        assertEquals(
+            OperationRootState.VERIFIED_TERMINAL,
+            ledger.snapshot("old-done-1")?.rootState
+        )
+    }
+
+    @Test
+    fun malformedLegacyHistoryBlocksAllNewAdmissions() {
+        val ledger = newLedgerWithoutBootstrap("ledger_malformed_legacy.db")
+        assertFalse(ledger.bootstrapLegacyState("malformed-without-fields", "", null, 100L))
+        assertEquals(
+            LedgerAdmission.MIGRATION_BLOCKED,
+            ledger.reserveOperation(identity("new-action"), 101L)
+        )
+    }
+
+    @Test
+    fun legacyStagedDraftCanOnlyResumeSameAttemptGeneration() {
+        val ledger = newLedgerWithoutBootstrap("ledger_legacy_pending.db")
+        val result = "ODIN_RESULT id=legacy-active tool=DEVICE_TIME"
+        assertTrue(ledger.bootstrapLegacyState(
+            "",
+            "",
+            LegacyPendingOperation("legacy-active", "DEVICE_TIME", "SETTING_DRAFT", result),
+            100L
+        ))
+        val snapshot = ledger.snapshot("legacy-active")!!
+        assertEquals(SendAttemptState.AUTHORIZED_NOT_STAGED, snapshot.attemptState)
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.stageLegacyAttempt("legacy-active", result, 101L)
+        )
+        val staged = ledger.snapshot("legacy-active")!!
+        assertEquals(SendAttemptState.STAGED_NOT_DISPATCHED, staged.attemptState)
+        assertTrue(ledger.canResumeStagedAttempt(
+            "legacy-active", staged.identityDigest, 1, result
+        ))
+    }
+
+    @Test
+    fun legacySendAttemptedIsNeverResumable() {
+        val ledger = newLedgerWithoutBootstrap("ledger_legacy_dispatch.db")
+        val result = "ODIN_RESULT id=legacy-sent tool=DEVICE_TIME"
+        assertTrue(ledger.bootstrapLegacyState(
+            "",
+            "",
+            LegacyPendingOperation("legacy-sent", "DEVICE_TIME", "SEND_ATTEMPTED", result),
+            100L
+        ))
+        val snapshot = ledger.snapshot("legacy-sent")!!
+        assertEquals(SendAttemptState.DISPATCH_INTENT, snapshot.attemptState)
+        assertFalse(ledger.canResumeStagedAttempt(
+            "legacy-sent", snapshot.identityDigest, 1, result
+        ))
+    }
+
+    @Test
+    fun updaterCallbackEventsAreIdempotentAndRejectConflictsOrStaleGenerations() {
+        val ledger = newLedger("ledger_callbacks.db")
+        val operation = identity("updater-root", "UPDATE_SELF")
+        assertEquals(LedgerAdmission.CREATED, ledger.reserveOperation(operation, 10L))
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.recordCallbackEvent(operation.requestId, "INITIAL_REPORT", 1, "report-1", 11L)
+        )
+        assertEquals(
+            LedgerTransition.ALREADY_APPLIED,
+            ledger.recordCallbackEvent(operation.requestId, "INITIAL_REPORT", 1, "report-1", 12L)
+        )
+        assertEquals(
+            LedgerTransition.IDENTITY_CONFLICT,
+            ledger.recordCallbackEvent(operation.requestId, "INITIAL_REPORT", 1, "changed-report", 13L)
+        )
+        assertEquals(
+            LedgerTransition.REJECTED,
+            ledger.recordCallbackEvent(operation.requestId, "INITIAL_REPORT", 0, "report-0", 14L)
+        )
+    }
+
+    private fun newLedgerWithoutBootstrap(name: String): OperationLedger {
+        databaseNames += name
+        context.deleteDatabase(name)
+        return OperationLedger(context, name)
+    }
+}
