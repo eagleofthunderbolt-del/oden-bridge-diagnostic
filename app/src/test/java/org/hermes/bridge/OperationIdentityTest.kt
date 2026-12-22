@@ -143,7 +143,12 @@ class OperationIdentityTest {
 
     @Test
     fun postUpdateReportHasSeparateChildIdentityBoundToParentDigest() {
-        val parentDigest = marker("update-parent-1").digestHex()
+        val parentDigest = OperationIdentity(
+            requestId = "update-parent-1",
+            origin = OperationOrigin.MARKER,
+            operationType = "MARKER_ACTION",
+            toolName = "UPDATE_SELF"
+        ).digestHex()
         val child = OperationIdentity(
             requestId = "update-parent-1_post",
             origin = OperationOrigin.UPDATER,
