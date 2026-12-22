@@ -491,14 +491,21 @@ internal class OperationLedger(
                 (root.state != OperationRootState.RESERVED && root.state != OperationRootState.ACTIVE)
             ) return LedgerTransition.REJECTED
             val attempt = readAttempt(db, requestId, 1) ?: return LedgerTransition.REJECTED
-            if (attempt.resultDigest != digest || attempt.resultBytes != bytes) return LedgerTransition.IDENTITY_CONFLICT
             if (attempt.state == SendAttemptState.STAGED_NOT_DISPATCHED) {
+                if (attempt.resultDigest != digest || attempt.resultBytes != bytes) {
+                    return LedgerTransition.IDENTITY_CONFLICT
+                }
                 db.setTransactionSuccessful()
                 return LedgerTransition.ALREADY_APPLIED
             }
             if (attempt.state != SendAttemptState.AUTHORIZED_NOT_STAGED) return LedgerTransition.REJECTED
+            // WAITING_NEW_CHAT legacy records have not crossed the staging or dispatch
+            // boundary. The final continuation envelope may legitimately add the
+            // bounded context snapshot before first staging.
             val attemptUpdate = ContentValues().apply {
                 put("state", SendAttemptState.STAGED_NOT_DISPATCHED.name)
+                put("result_digest", digest)
+                put("result_bytes", bytes)
                 put("updated_at", now)
             }
             db.update(
