@@ -1131,12 +1131,12 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val freshRoot = findChatGptRoot()
         if (freshRoot == null || freshRoot.packageName?.toString() != CHATGPT_PACKAGE) {
             freshRoot?.recycle()
-            clearPendingAction()
+            prefs.edit().putString("pending_action_stage", "SETTING_DRAFT").apply()
             return
         }
         val freshComposer = findNode(freshRoot) { it.isEditable }
         if (freshComposer == null) {
-            clearPendingAction()
+            prefs.edit().putString("pending_action_stage", "SETTING_DRAFT").apply()
             return
         }
         val args = Bundle().apply {
@@ -1145,8 +1145,8 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val inserted = try { freshComposer.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }
             finally { freshComposer.recycle() }
         if (!inserted) {
-            clearPendingAction()
-            prefs.edit().putString("updater_status_delivery", "INSERT_FAILED").apply()
+            prefs.edit().putString("pending_action_stage", "SETTING_DRAFT")
+                .putString("updater_status_delivery", "INSERT_FAILED").apply()
             recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_BLOCKED", CHATGPT_PACKAGE,
                 "id=" + requestId + " reason=SET_TEXT_FAILED")
             return
@@ -1359,8 +1359,8 @@ class ChatGptAccessibilityService : AccessibilityService() {
             composer.recycle()
         }
         if (!textSet) {
-            clearPendingAction()
-            // Keep the request ID unprocessed so a later event can retry.
+            prefs.edit().putString("pending_action_stage", "SETTING_DRAFT").apply()
+            // Keep the request ID and exact result reserved for a later recovery.
             recordEvent(System.currentTimeMillis(), "ACTION_RETRY_PENDING", CHATGPT_PACKAGE,
                 "id=" + requestId + " reason=SET_TEXT_FAILED")
             return
@@ -2176,6 +2176,8 @@ class ChatGptAccessibilityService : AccessibilityService() {
             .remove("pending_action_tool")
             .remove("pending_action_stage")
             .remove("pending_action_submit_time")
+            .remove("pending_action_identity_digest")
+            .remove("pending_action_attempt_generation")
             .remove("pending_action_detected_time")
             .remove("pending_action_verification_state")
             .remove("pending_action_retry_count")
@@ -2203,6 +2205,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         }
         edit.remove("pending_action_id").remove("pending_action_result")
             .remove("pending_action_tool").remove("pending_action_stage").remove("pending_action_submit_time")
+            .remove("pending_action_identity_digest").remove("pending_action_attempt_generation")
             .remove("pending_action_diagnostics_recovery_checked")
             .remove("pending_action_verification_state").remove("pending_action_retry_count")
             .remove("pending_action_last_attempt")
