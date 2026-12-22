@@ -1583,13 +1583,23 @@ class ChatGptAccessibilityService : AccessibilityService() {
         }
         if (tool == "UPDATE_SELF") {
             val identity = markerOperationIdentity(requestId, tool) ?: return
+            val processedIds = prefs.getString("processed_action_ids", "").orEmpty()
+                .split(",").filter { it.isNotBlank() }.toMutableSet()
+            val existingRoot = operationLedger?.snapshot(requestId)
+            if (requestId in processedIds && existingRoot == null) {
+                val rejected = operationLedger?.recordRejectedCommand(
+                    identity, System.currentTimeMillis()
+                )
+                recordEvent(System.currentTimeMillis(), "UPDATER_CHECK_BLOCKED", CHATGPT_PACKAGE,
+                    "id=" + requestId + " reason=PROCESSED_ID_WITHOUT_LEDGER_ROOT outcome=" +
+                        rejected?.name)
+                return
+            }
             if (!reserveLedgerOperation(identity)) {
                 recordEvent(System.currentTimeMillis(), "UPDATER_CHECK_BLOCKED", CHATGPT_PACKAGE,
                     "id=" + requestId + " reason=LEDGER_ADMISSION_DENIED")
                 return
             }
-            val processedIds = prefs.getString("processed_action_ids", "").orEmpty()
-                .split(",").filter { it.isNotBlank() }.toMutableSet()
             if (requestId in processedIds ||
                 prefs.getString("updater_request_id", null) == requestId) return
             if (isAssistantGenerating()) return
