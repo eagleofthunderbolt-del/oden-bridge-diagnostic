@@ -31,6 +31,7 @@ internal enum class OperationRootState {
     VERIFIED_TERMINAL,
     QUARANTINED_UNKNOWN,
     UNKNOWN_ACKNOWLEDGED,
+    USER_ATTESTED_DELIVERY,
     REJECTED_TERMINAL
 }
 
@@ -39,7 +40,9 @@ internal enum class SendAttemptState {
     STAGED_NOT_DISPATCHED,
     SUPERSEDED_PRE_DISPATCH,
     DISPATCH_INTENT,
+    AWAITING_USER_CONFIRMATION,
     VERIFIED,
+    USER_ATTESTED_DELIVERY,
     UNKNOWN
 }
 
@@ -145,9 +148,9 @@ internal class OperationLedger(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion == 1 && newVersion == 2) {
-            // Version 2 adds the terminal UNKNOWN_ACKNOWLEDGED state. The table
-            // layout is unchanged; existing root/attempt rows remain byte-for-byte.
+        if (oldVersion in 1..2 && newVersion == 3) {
+            // Version 3 adds user-attested delivery and its pre-attestation attempt
+            // state. The table layout is unchanged; existing rows remain intact.
             putMeta(db, META_STATE_SCHEMA_VERSION, STATE_SCHEMA_VERSION.toString())
             return
         }
@@ -825,6 +828,134 @@ internal class OperationLedger(
         SendAttemptState.UNKNOWN, OperationRootState.QUARANTINED_UNKNOWN
     )
 
+    /**
+     * Accessibility visibility is not destination-bound. Record it only as a
+     * request for user confirmation; the root remains ACTIVE and capacity held.
+     */
+    @Synchronized
+    fun markAwaitingUserConfirmation(
+        requestId: String,
+        identityDigest: String,
+        generation: Int,
+        result: String,
+        now: Long
+    ): LedgerTransition {
+        val db = try { writableDatabase } catch (_: Exception) {
+            return LedgerTransition.STORAGE_ERROR
+        }
+        val bytes = result.toByteArray(Charsets.UTF_8).size
+        if (bytes > MAX_RESULT_BYTES) return LedgerTransition.REJECTED
+        val digest = sha256(result)
+        return try {
+            db.beginTransaction()
+            if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) return LedgerTransition.REJECTED
+            val root = readRoot(db, requestId) ?: return LedgerTransition.REJECTED
+            if (root.identityDigest != identityDigest) return LedgerTransition.IDENTITY_CONFLICT
+            val attempt = readAttempt(db, requestId, generation) ?: return LedgerTransition.REJECTED
+            if (root.state != OperationRootState.ACTIVE ||
+                attempt.resultDigest != digest || attempt.resultBytes != bytes
+            ) return LedgerTransition.REJECTED
+            if (attempt.state == SendAttemptState.AWAITING_USER_CONFIRMATION) {
+                db.setTransactionSuccessful()
+                return LedgerTransition.ALREADY_APPLIED
+            }
+            if (attempt.state != SendAttemptState.DISPATCH_INTENT) return LedgerTransition.REJECTED
+            val update = ContentValues().apply {
+                put("state", SendAttemptState.AWAITING_USER_CONFIRMATION.name)
+                put("updated_at", now)
+            }
+            val changed = db.update(
+                TABLE_ATTEMPTS, update,
+                "request_id=? AND generation=? AND state=? AND result_digest=? AND result_bytes=?",
+                arrayOf(requestId, generation.toString(), SendAttemptState.DISPATCH_INTENT.name,
+                    digest, bytes.toString())
+            )
+            if (changed != 1) return LedgerTransition.REJECTED
+            db.setTransactionSuccessful()
+            LedgerTransition.APPLIED
+        } catch (_: Exception) {
+            LedgerTransition.STORAGE_ERROR
+        } finally {
+            if (db.inTransaction()) db.endTransaction()
+        }
+    }
+
+    /**
+     * Dedicated, atomic user-attestation terminal transition. This is not a
+     * machine delivery receipt and cannot revive an UNKNOWN/terminal operation.
+     */
+    @Synchronized
+    fun markUserAttestedDelivery(
+        requestId: String,
+        identityDigest: String,
+        generation: Int,
+        result: String,
+        now: Long
+    ): LedgerTransition {
+        val db = try { writableDatabase } catch (_: Exception) {
+            return LedgerTransition.STORAGE_ERROR
+        }
+        val bytes = result.toByteArray(Charsets.UTF_8).size
+        if (bytes > MAX_RESULT_BYTES) return LedgerTransition.REJECTED
+        val digest = sha256(result)
+        return try {
+            db.beginTransaction()
+            if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) return LedgerTransition.REJECTED
+            val root = readRoot(db, requestId) ?: return LedgerTransition.REJECTED
+            if (root.identityDigest != identityDigest) return LedgerTransition.IDENTITY_CONFLICT
+            val attempt = readAttempt(db, requestId, generation) ?: return LedgerTransition.REJECTED
+            if (root.state == OperationRootState.USER_ATTESTED_DELIVERY &&
+                attempt.state == SendAttemptState.USER_ATTESTED_DELIVERY &&
+                attempt.resultDigest == digest && attempt.resultBytes == bytes
+            ) {
+                db.setTransactionSuccessful()
+                return LedgerTransition.ALREADY_APPLIED
+            }
+            if (root.state != OperationRootState.ACTIVE ||
+                attempt.state != SendAttemptState.AWAITING_USER_CONFIRMATION ||
+                attempt.resultDigest != digest || attempt.resultBytes != bytes
+            ) return LedgerTransition.REJECTED
+
+            val event = ContentValues().apply {
+                put("root_request_id", requestId)
+                put("phase", USER_ATTESTED_DELIVERY_EVENT)
+                put("generation", generation)
+                put("result_digest", digest)
+                put("result_bytes", bytes)
+                put("accepted", 1)
+                put("created_at", now)
+            }
+            db.insertOrThrow(TABLE_CALLBACK_EVENTS, null, event)
+            val attemptUpdate = ContentValues().apply {
+                put("state", SendAttemptState.USER_ATTESTED_DELIVERY.name)
+                put("updated_at", now)
+            }
+            val attemptChanged = db.update(
+                TABLE_ATTEMPTS, attemptUpdate,
+                "request_id=? AND generation=? AND state=? AND result_digest=? AND result_bytes=?",
+                arrayOf(requestId, generation.toString(),
+                    SendAttemptState.AWAITING_USER_CONFIRMATION.name, digest, bytes.toString())
+            )
+            if (attemptChanged != 1) return LedgerTransition.REJECTED
+            val rootUpdate = ContentValues().apply {
+                put("state", OperationRootState.USER_ATTESTED_DELIVERY.name)
+                put("updated_at", now)
+            }
+            val rootChanged = db.update(
+                TABLE_OPERATIONS, rootUpdate,
+                "request_id=? AND state=?",
+                arrayOf(requestId, OperationRootState.ACTIVE.name)
+            )
+            if (rootChanged != 1) return LedgerTransition.REJECTED
+            db.setTransactionSuccessful()
+            LedgerTransition.APPLIED
+        } catch (_: Exception) {
+            LedgerTransition.STORAGE_ERROR
+        } finally {
+            if (db.inTransaction()) db.endTransaction()
+        }
+    }
+
     @Synchronized
     fun recordRejectedCommand(identity: OperationIdentity, now: Long): LedgerTransition {
         val admission = reserveOperation(identity, now)
@@ -1217,7 +1348,7 @@ internal class OperationLedger(
 
     companion object {
         private const val DATABASE_NAME = "odin_operation_ledger.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
         private const val TABLE_OPERATIONS = "operations"
         private const val TABLE_ATTEMPTS = "send_attempts"
         private const val TABLE_CALLBACK_EVENTS = "callback_events"
@@ -1226,7 +1357,8 @@ internal class OperationLedger(
         private const val META_MIGRATION_COMPLETED_AT = "legacy_migration_completed_at"
         private const val META_MIGRATION_ERROR = "legacy_migration_error"
         private const val META_STATE_SCHEMA_VERSION = "operation_state_schema_version"
-        private const val STATE_SCHEMA_VERSION = 2
+        private const val STATE_SCHEMA_VERSION = 3
+        private const val USER_ATTESTED_DELIVERY_EVENT = "USER_ATTESTED_DELIVERY"
         private const val META_MIGRATION_BLOCKED_AT = "legacy_migration_blocked_at"
         private const val MIGRATION_PENDING = "PENDING"
         private const val MIGRATION_COMPLETE = "COMPLETE"
