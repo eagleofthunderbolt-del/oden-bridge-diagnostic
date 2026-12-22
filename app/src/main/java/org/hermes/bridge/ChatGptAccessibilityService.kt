@@ -904,7 +904,14 @@ class ChatGptAccessibilityService : AccessibilityService() {
     // Deliver updater status through the guarded composer/send pipeline.
     // Installation is deferred until the status message is verified as sent.
     private fun queueUpdaterResult(requestId: String, result: String) {
+        if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val identity = markerOperationIdentity(requestId, "UPDATE_SELF") ?: return
+        if (!reserveLedgerOperation(identity)) {
+            recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + requestId + " reason=LEDGER_ADMISSION_DENIED")
+            return
+        }
         if (prefs.getString("pending_action_id", null) != null) {
             prefs.edit().putString("updater_status_delivery", "WAITING_FOR_EXISTING_ACTION").apply()
             recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_WAITING", CHATGPT_PACKAGE,
@@ -912,13 +919,15 @@ class ChatGptAccessibilityService : AccessibilityService() {
             return
         }
         if (prefs.getBoolean("context_handoff_pending", false)) {
-            prefs.edit()
+            val saved = prefs.edit()
                 .putString("pending_action_id", requestId)
                 .putString("pending_action_result", result)
                 .putString("pending_action_tool", "UPDATE_SELF")
                 .putString("pending_action_stage", "WAITING_NEW_CHAT")
                 .putString("updater_status_delivery", "WAITING_NEW_CHAT")
-                .apply()
+                .commit()
+            if (!saved) recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_BLOCKED",
+                CHATGPT_PACKAGE, "id=" + requestId + " reason=PENDING_PREFERENCE_COMMIT_FAILED")
             return
         }
         val root = findChatGptRoot()
@@ -938,18 +947,25 @@ class ChatGptAccessibilityService : AccessibilityService() {
         }
         val draft = try { composer.text?.toString().orEmpty() } finally { composer.recycle() }
         if (draft.isNotBlank()) {
+            val rejected = operationLedger?.recordRejectedCommand(identity, System.currentTimeMillis())
             prefs.edit().putString("updater_status_delivery", "BLOCKED_COMPOSER_NOT_EMPTY").apply()
             recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_BLOCKED", CHATGPT_PACKAGE,
-                "id=" + requestId + " reason=COMPOSER_NOT_EMPTY")
+                "id=" + requestId + " reason=COMPOSER_NOT_EMPTY ledger=" + rejected?.name)
             return
         }
-        prefs.edit()
+        if (!reserveAndStageLedgerOperation(identity, result)) {
+            recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + requestId + " reason=LEDGER_STAGE_FAILED")
+            return
+        }
+        val pendingSaved = prefs.edit()
             .putString("pending_action_id", requestId)
             .putString("pending_action_result", result)
             .putString("pending_action_tool", "UPDATE_SELF")
             .putString("pending_action_stage", "SETTING_DRAFT")
             .putLong("pending_action_detected_time", System.currentTimeMillis())
-            .apply()
+            .commit()
+        if (!pendingSaved) return
         val freshRoot = findChatGptRoot()
         if (freshRoot == null || freshRoot.packageName?.toString() != CHATGPT_PACKAGE) {
             freshRoot?.recycle()
