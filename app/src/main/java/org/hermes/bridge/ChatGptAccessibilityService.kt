@@ -102,12 +102,22 @@ class ChatGptAccessibilityService : AccessibilityService() {
             if (prefs.getBoolean("heartbeat_enabled", false)) scheduleHeartbeatCheck()
             if (prefs.getString("pending_action_stage", "") == "DRAFT_SET") {
                 schedulePendingSend(350L)
-            } else if (prefs.getString("pending_action_stage", "") == "SEND_ATTEMPTED" &&
-                prefs.getString("pending_action_verification_state", "") == "UNCERTAIN") {
-                val submittedAt = prefs.getLong("pending_action_submit_time", 0L)
-                val remaining = (UNCERTAIN_ACTION_TTL_MS - (System.currentTimeMillis() - submittedAt))
-                    .coerceAtLeast(0L)
-                prefs.getString("pending_action_id", null)?.let { scheduleUncertainPendingReview(it, remaining) }
+            } else if (prefs.getString("pending_action_stage", "") == "SEND_ATTEMPTED") {
+                val pendingId = prefs.getString("pending_action_id", null)
+                if (prefs.getString("pending_action_verification_state", "") == "UNCERTAIN") {
+                    val submittedAt = prefs.getLong("pending_action_submit_time", 0L)
+                    val remaining = if (submittedAt > 0L) {
+                        (UNCERTAIN_ACTION_TTL_MS - (System.currentTimeMillis() - submittedAt))
+                            .coerceAtLeast(0L)
+                    } else {
+                        60_000L
+                    }
+                    pendingId?.let { scheduleUncertainPendingReview(it, remaining) }
+                } else {
+                    // A legacy SEND_ATTEMPTED record may have crossed the click boundary.
+                    // Verify it, but never route it back through the send scheduler.
+                    pendingId?.let { schedulePendingVerification(it, 350L) }
+                }
             }
             UpdateManager.resumeWaitingInstall(applicationContext)?.let { installStatus ->
                 prefs.edit().putString("updater_status", installStatus).apply()
@@ -608,21 +618,20 @@ class ChatGptAccessibilityService : AccessibilityService() {
             return
         }
 
-        // If the exact payload is still in the composer after the grace period,
-        // ChatGPT did not consume it. Mark it NOT_SENT and retry only through the
-        // positively labeled Send control. Never infer delivery from a click result.
+        // A visible composer draft after the click boundary is not proof that
+        // ACTION_CLICK was never invoked or that ChatGPT did not accept the action.
+        // Preserve the attempt as uncertain and keep verification read-only.
         if (stage == "SEND_ATTEMPTED" && submittedAt > 0L &&
             System.currentTimeMillis() - submittedAt > 10000L &&
             composerText.filterNot { it.isWhitespace() } ==
                 result.filterNot { it.isWhitespace() }) {
-            prefs.edit()
-                .putString("pending_action_stage", "DRAFT_SET")
-                .putString("pending_action_verification_state", "NOT_SENT")
-                .remove("pending_action_submit_time")
-                .apply()
-            recordEvent(System.currentTimeMillis(), "ACTION_SEND_NOT_SENT_CONFIRMED",
-                CHATGPT_PACKAGE, "id=" + requestId + " reason=EXACT_RESULT_REMAINS_IN_COMPOSER")
-            schedulePendingSend(1200L)
+            if (verificationState != "UNCERTAIN") {
+                prefs.edit().putString("pending_action_verification_state", "UNCERTAIN").apply()
+                recordEvent(System.currentTimeMillis(), "ACTION_SEND_DRAFT_STILL_VISIBLE",
+                    CHATGPT_PACKAGE, "id=" + requestId +
+                        " dispatch_may_have_occurred=true retry_blocked=true")
+            }
+            scheduleUncertainPendingReview(requestId, 60_000L)
             return
         }
 
@@ -882,9 +891,15 @@ class ChatGptAccessibilityService : AccessibilityService() {
                     targetId, pendingId, pendingTool, pendingStage, verification
                 ) || result.isNullOrBlank()
             ) {
+                val rejectionReason = if (pendingStage == "SEND_ATTEMPTED" ||
+                    verification == "UNCERTAIN") {
+                    "DISPATCH_ALREADY_ATTEMPTED"
+                } else {
+                    "PENDING_STATE_MISMATCH"
+                }
                 recordEvent(System.currentTimeMillis(), "ACTION_RECOVERY_REJECTED",
                     CHATGPT_PACKAGE, "id=" + requestId + " target=" + targetId +
-                        " reason=PENDING_STATE_MISMATCH")
+                        " reason=" + rejectionReason)
                 return
             }
 
@@ -1692,37 +1707,54 @@ class ChatGptAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Persist before the click. If the service dies during the click, verify only,
-        // never replay a possibly successful send.
-        prefs.edit().putString("pending_action_stage", "SEND_ATTEMPTED").apply()
+        // Persist the dispatch boundary and timestamp synchronously before invoking
+        // ACTION_CLICK. Once this commit succeeds, no return value or later composer
+        // observation may re-arm the same operation for another click.
+        val dispatchIntentAt = System.currentTimeMillis()
+        val intentPersisted = prefs.edit()
+            .putString("pending_action_stage", "SEND_ATTEMPTED")
+            .putLong("pending_action_submit_time", dispatchIntentAt)
+            .remove("pending_action_verification_state")
+            .commit()
+        if (!intentPersisted) {
+            candidates.forEach { it.first.recycle() }
+            recordEvent(dispatchIntentAt, "ACTION_SEND_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + id + " reason=DISPATCH_INTENT_PERSIST_FAILED click_invoked=false")
+            return
+        }
+
+        var clickException = false
         val click = try {
             selected.first.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        } catch (_: Exception) {
+            clickException = true
+            false
         } finally {
             candidates.forEach { it.first.recycle() }
         }
-        // Never gesture-tap a coordinate after the labeled control rejects
-        // ACTION_CLICK. Leave the draft intact for safe recovery instead.
+        // A false return or exception occurs after the invocation boundary. Treat it
+        // as unresolved; never reset DRAFT_SET or schedule a second click.
         val gesture = false
         val submitted = click
         recordEvent(System.currentTimeMillis(), "ACTION_SEND_CLICK_RESULT", CHATGPT_PACKAGE,
-            "id=" + id + " accessibility_click=" + click + " gesture_dispatched=" + gesture +
-                " submitted=" + submitted + " candidate_count=" + candidates.size)
+            "id=" + id + " accessibility_click=" + click + " click_exception=" + clickException +
+                " gesture_dispatched=" + gesture + " submitted=" + submitted +
+                " dispatch_intent_persisted=true candidate_count=" + candidates.size)
         if (!submitted) {
-            prefs.edit().putString("pending_action_stage", "DRAFT_SET").apply()
-            deferPendingSend(id, "CLICK_AND_GESTURE_REJECTED candidates=" + candidates.size)
+            recordEvent(System.currentTimeMillis(), "ACTION_SEND_CLICK_UNCONFIRMED", CHATGPT_PACKAGE,
+                "id=" + id + " reason=INVOCATION_OUTCOME_UNKNOWN retry_blocked=true")
         } else {
-            prefs.edit().putLong("pending_action_submit_time", System.currentTimeMillis()).apply()
-            schedulePendingVerification(id, 900L)
             recordEvent(System.currentTimeMillis(), "ACTION_SUBMIT_TRIGGERED_WAITING_VERIFY",
-                CHATGPT_PACKAGE, "id=$id method=" + (if (click) "ACCESSIBILITY_CLICK" else "GESTURE_TAP") +
-                    " bounds=" + selected.second.flattenToString())
+                CHATGPT_PACKAGE, "id=$id method=ACCESSIBILITY_CLICK bounds=" +
+                    selected.second.flattenToString())
         }
+        schedulePendingVerification(id, 900L)
     }
 
     // Verify a successful click on a timer as well as on accessibility events.
     // This closes the gap where ChatGPT updates the composer/conversation without
     // emitting a callback Odin happens to observe. A timeout never causes a blind
-    // resend: verifyPendingAction decides SENT, NOT_SENT, or UNCERTAIN.
+    // resend: verifyPendingAction decides VERIFIED or UNCERTAIN, never a retry.
     private fun schedulePendingVerification(id: String, delayMs: Long) {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (prefs.getString("pending_action_id", null) != id ||
