@@ -318,3 +318,9 @@ Build the device-side tool layer as a small typed registry around the existing s
 ### Acknowledgement-to-service cleanup ordering
 - The archive-change receiver now also handles `UNKNOWN_ACKNOWLEDGED`: it clears any stale active pending preferences without touching the permanent ledger tombstone. MainActivity broadcasts immediately after ledger and archive acknowledgement commits, before attempting payload deletion, so the active slot is released even if archive deletion later fails.
 - If the app/service is not active for the broadcast, startup reconciliation sees `UNKNOWN_ACKNOWLEDGED` and clears stale pending preferences before event admission. The archived payload remains until copy/ack/deletion commits succeed.
+
+
+### Review and CI handoff
+- PR #8 was briefly closed and reopened to attempt a fresh pull-request workflow event, then formally requested Wilbur (`testfortester0-star`) as reviewer. The PR remains open and unmerged.
+- Posted a fresh review request at head `71a22cd36d672f6bfa378328bc9ddeb1ac357151`, explicitly asking Wilbur to audit the integrated service, updater parent-child binding, context crash recovery, archive copy/ack/delete ordering, UNKNOWN_ACKNOWLEDGED capacity semantics, and positive delivery evidence.
+- A no-file-change CI marker commit was pushed to the branch, but GitHub still reports no workflow runs and no commit statuses for the integrated head. Do not claim CI passed or that tests were executed. The added Robolectric tests remain unrun; physical-device tests remain outstanding.
