@@ -27,6 +27,14 @@ class PendingActionRecoveryTest {
     }
 
     @Test
+    fun userAttestationExpiresAtOriginalDispatchDeadline() {
+        assertTrue(isUserAttestationWithinTtl(1_000L, 1_500L, 1_000L))
+        assertFalse(isUserAttestationWithinTtl(1_000L, 2_000L, 1_000L))
+        assertFalse(isUserAttestationWithinTtl(0L, 1_500L, 1_000L))
+        assertFalse(isUserAttestationWithinTtl(2_000L, 1_500L, 1_000L))
+    }
+
+    @Test
     fun archiveRepairRequiresOnlyActiveCopyToMatchUnknownLedgerRoot() {
         val active = "ledger-exact-result"
         val corrupt = "corrupt-archive"
