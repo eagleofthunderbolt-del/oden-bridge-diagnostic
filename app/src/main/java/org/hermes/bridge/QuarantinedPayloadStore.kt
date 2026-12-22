@@ -14,7 +14,8 @@ internal enum class QuarantineArchiveResult {
 internal data class QuarantinedPayload(
     val requestId: String,
     val result: String,
-    val byteLength: Int
+    val byteLength: Int,
+    val exported: Boolean
 )
 
 /**
@@ -81,7 +82,8 @@ internal class QuarantinedPayloadStore(
                 QuarantinedPayload(
                     requestId = id,
                     result = result,
-                    byteLength = result.toByteArray(Charsets.UTF_8).size
+                    byteLength = result.toByteArray(Charsets.UTF_8).size,
+                    exported = preferences.getBoolean(exportedKey(id), false)
                 )
             }
         }
@@ -100,6 +102,19 @@ internal class QuarantinedPayloadStore(
         }
     }
 
+    @Synchronized
+    fun markExported(requestId: String): Boolean {
+        if (!REQUEST_ID_PATTERN.matches(requestId)) return false
+        return try {
+            if (requestId !in storedIds() || preferences.getString(payloadKey(requestId), null) == null) {
+                return false
+            }
+            preferences.edit().putBoolean(exportedKey(requestId), true).commit()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /**
      * Removes only the user-exportable payload. The SQLite operation tombstone
      * remains permanent and still vetoes every future replay of this request ID.
@@ -109,12 +124,15 @@ internal class QuarantinedPayloadStore(
         if (!REQUEST_ID_PATTERN.matches(requestId)) return false
         return try {
             val ids = storedIds()
-            if (requestId !in ids || preferences.getString(payloadKey(requestId), null) == null) {
+            if (requestId !in ids || preferences.getString(payloadKey(requestId), null) == null ||
+                !preferences.getBoolean(exportedKey(requestId), false)
+            ) {
                 return false
             }
             val updatedIds = ids.toMutableSet().apply { remove(requestId) }
             preferences.edit()
                 .remove(payloadKey(requestId))
+                .remove(exportedKey(requestId))
                 .putStringSet(KEY_IDS, updatedIds)
                 .commit()
         } catch (_: Exception) {
@@ -136,10 +154,12 @@ internal class QuarantinedPayloadStore(
         preferences.getStringSet(KEY_IDS, emptySet())?.toSet() ?: emptySet()
 
     private fun payloadKey(requestId: String): String = KEY_PREFIX + requestId
+    private fun exportedKey(requestId: String): String = KEY_EXPORTED_PREFIX + requestId
 
     companion object {
         const val KEY_IDS = "quarantined_payload_ids"
         private const val KEY_PREFIX = "quarantined_payload_"
+        private const val KEY_EXPORTED_PREFIX = "quarantined_payload_exported_"
         private const val MAX_ENTRIES = 64
         private const val MAX_TOTAL_BYTES = 1_048_576
         private const val MAX_RESULT_BYTES = 32_768
