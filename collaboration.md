@@ -386,3 +386,6 @@ Build the device-side tool layer as a small typed registry around the existing s
 - Orville refactored reservation into `reserveOperationInTransaction(db, identity, now)`. Both normal reservation and child reservation call this primitive inside their own SQLite transaction. The child transaction now reads the parent through the writable connection, checks migration status and exact parent digest/state/origin/type/tool, then checks child identity/capacity and inserts the child before one commit.
 - Commit: `22c0c4f7ea15c0209d5c9a4ea003d81b2672a90d`. Existing tests exercise valid/invalid parent admission, duplicate child idempotency, UNKNOWN rejection, and user-attested parent admission. No execution/CI result yet.
 - This closes the check/insert transaction boundary at source level; independent re-review and fresh CI remain required.
+
+
+- Added SQLite trigger-injection coverage for updater child insert failure: the operation must return STORAGE_ERROR, leave no child row, and preserve the terminal USER_ATTESTED_DELIVERY parent. Test commit: `a11f3cf4f48917f249a9a90038b6f52b6a09e9da`. Not yet executed by CI.
