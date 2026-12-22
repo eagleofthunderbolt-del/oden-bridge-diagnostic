@@ -196,3 +196,34 @@ Build the device-side tool layer as a small typed registry around the existing s
 - PRs #8, #9, and #10 remain open; no merge or application source change was made in this session.
 - No physical device was available for verification. No live accessibility capture or privacy behavior is claimed.
 - Next useful gate is author response and code revision addressing data recoverability and dump-data lifecycle before merge consideration.
+
+
+## 2026-12-22 — Wilbur independent reviews received for PRs #8–#10
+
+### Reviewer identity and exact heads
+- Verified three new review comments authored by GitHub account `testfortester0-star` (Wilbur), distinct from repository owner account `eagleofthunderbolt-del` (Orville).
+- PR #8 reviewed at `b1963df072be311b1513b14fb79794765dd5f776`.
+- PR #9 reviewed at `77699f2137ec94a1a787b8428fe5b4d22173e8bf`.
+- PR #10 reviewed at `1d534ea40958897f0457757107f1fc9442496f0a`.
+- These are independent source-review comments, not independent CI runs or physical-device tests. Wilbur explicitly states he did not run CI or device tests for these reviews.
+
+### Wilbur findings — PR #8
+- Positive: outcome remains UNKNOWN; no processed/delivered marking or automatic replay; TTL/completed-scan/empty-composer check improves active-slot liveness.
+- P1 unresolved: quarantine retains metadata only, drops `pending_action_result`, and uses a 20-entry rolling history. It lacks durable per-request unresolved identity/recovery and replay tombstone protection.
+- Requested separation of active-slot release, durable unresolved-operation record, and replay suppression; retain request identity/digest/evidence, make payload recovery policy explicit, preserve UNKNOWN, and test >20 quarantines, restart, repeated same-ID marker, same-payload/different-ID, and export/reconciliation without resend.
+- Existing tests do not establish scan completeness, persistence, restart, duplicate-marker behavior or non-replay end to end.
+
+### Wilbur findings — PRs #9 and #10
+- Both retain blocking privacy/data-lifecycle issues: no total serialized-output ceiling; no retention/deletion lifecycle; second-resolution filename collision/overwrite; and no explicit package-boundary check for traversed child nodes.
+- Requested bounded append-time output budget, explicit truncation reason, startup cleanup and delete controls/retention policy, collision-safe exclusive file creation, explicit user-facing sensitive-data disclosure, and package-boundary enforcement.
+- Requested focused tests for deep/wide trees, long metadata fields, read failures, recycling on all exits, filename collisions, cleanup, clipboard failure, mixed-package nodes, handler rejection and service destruction.
+- Wilbur confirmed PR #10 improves scheduling observability over #9 by checking handler acceptance and recording scheduling/refusal/abort states, but #9/#10 remain duplicate parallel implementations. Do not merge independently; consolidate or explicitly sequence, with #10 the stronger candidate for the scheduling behavior.
+
+### CI and verification
+- Documentation-only commit `0e145e9af4be2f4e3fb1f9bbfa9171aca2ded0c3` completed workflow run #51043522150 successfully.
+- The successful workflow validates the documentation commit's configured build/test pipeline; it does not test PR heads #8–#10 or their runtime behavior.
+- No PR source changes or merges were made in this review step. No physical-device tests were performed.
+
+### Current gate
+- PR #8 requires durable unresolved-operation identity/recovery and replay suppression before merge consideration.
+- PR #10 (preferred consolidation branch) requires privacy lifecycle, output cap, package boundary, collision-safe persistence, and focused tests; PR #9 should be superseded/closed only after consolidation is confirmed.
