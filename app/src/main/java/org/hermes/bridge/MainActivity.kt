@@ -291,16 +291,20 @@ class MainActivity : Activity() {
                     Toast.makeText(this, "Could not acknowledge this unknown operation. Its copy was kept.", Toast.LENGTH_LONG).show()
                 } else if (!store.markAcknowledged(requestId)) {
                     Toast.makeText(this, "Acknowledgement could not be saved with the archived copy. It was kept.", Toast.LENGTH_LONG).show()
-                } else if (!store.deleteAfterExport(requestId)) {
-                    Toast.makeText(this, "Copy the result before deleting its archived copy.", Toast.LENGTH_LONG).show()
                 } else {
+                    // Let the service release any stale active pending preferences
+                    // after the ledger acknowledgement, even if payload deletion fails.
                     sendBroadcast(
                         Intent(ChatGptAccessibilityService.ACTION_QUARANTINE_ARCHIVE_CHANGED)
                             .setPackage(packageName)
                     )
-                    Toast.makeText(this,
-                        "Acknowledged as unknown. Payload deleted; permanent replay tombstone remains.",
-                        Toast.LENGTH_LONG).show()
+                    if (!store.deleteAfterExport(requestId)) {
+                        Toast.makeText(this, "Acknowledged as unknown. The archived copy was kept because deletion failed.", Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(this,
+                            "Acknowledged as unknown. Payload deleted; permanent replay tombstone remains.",
+                            Toast.LENGTH_LONG).show()
+                    }
                     refreshDiagnostics()
                 }
             }
