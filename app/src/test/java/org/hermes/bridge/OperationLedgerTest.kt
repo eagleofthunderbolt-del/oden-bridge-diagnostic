@@ -419,6 +419,39 @@ class OperationLedgerTest {
     }
 
     @Test
+    fun legacyWaitingNewChatCanCreateContinuationGenerationWithoutRootRewind() {
+        val ledger = newLedgerWithoutBootstrap("ledger_legacy_context_generation.db")
+        val original = "ODIN_RESULT id=legacy-context tool=DEVICE_TIME"
+        val continuation = "resume-odin snapshot plus pending result"
+        assertTrue(ledger.bootstrapLegacyState(
+            "",
+            "",
+            LegacyPendingOperation(
+                "legacy-context",
+                "DEVICE_TIME",
+                "WAITING_NEW_CHAT",
+                original
+            ),
+            100L
+        ))
+        val before = ledger.snapshot("legacy-context")!!
+        assertEquals(OperationRootState.RESERVED, before.rootState)
+        assertEquals(SendAttemptState.AUTHORIZED_NOT_STAGED, before.attemptState)
+        val result = ledger.stageContinuationAttempt(
+            "legacy-context", before.identityDigest, 1, continuation, 101L
+        )
+        assertEquals(LedgerTransition.APPLIED, result.first)
+        assertEquals(2, result.second)
+        val after = ledger.snapshot("legacy-context")!!
+        assertEquals(before.identityDigest, after.identityDigest)
+        assertEquals(OperationRootState.ACTIVE, after.rootState)
+        assertEquals(SendAttemptState.STAGED_NOT_DISPATCHED, after.attemptState)
+        assertTrue(ledger.canResumeStagedAttempt(
+            "legacy-context", after.identityDigest, 2, continuation
+        ))
+    }
+
+    @Test
     fun legacySendAttemptedIsNeverResumable() {
         val ledger = newLedgerWithoutBootstrap("ledger_legacy_dispatch.db")
         val result = "ODIN_RESULT id=legacy-sent tool=DEVICE_TIME"
