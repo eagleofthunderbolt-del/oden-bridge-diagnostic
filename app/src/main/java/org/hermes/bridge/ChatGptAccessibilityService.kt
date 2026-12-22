@@ -1404,8 +1404,13 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val isPostUpdateReport = result.contains("tool=UPDATE_SELF_POST")
         val identity = if (isPostUpdateReport) {
-            val parentId = prefs.getString("updater_request_id", null)
+            val parentId = prefs.getString("updater_post_update_parent_id", null)
                 ?: requestId.removeSuffix("_post")
+            if (!requestId.endsWith("_post") || requestId.removeSuffix("_post") != parentId) {
+                recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_BLOCKED", CHATGPT_PACKAGE,
+                    "id=" + requestId + " reason=POST_UPDATE_PARENT_BINDING_MISMATCH")
+                return
+            }
             val parent = operationLedger?.snapshot(parentId)
             if (parent == null || parent.rootState != OperationRootState.VERIFIED_TERMINAL) {
                 recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_BLOCKED", CHATGPT_PACKAGE,
