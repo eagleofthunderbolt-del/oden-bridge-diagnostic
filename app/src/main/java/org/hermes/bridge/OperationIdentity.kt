@@ -35,8 +35,12 @@ internal data class OperationIdentity(
 ) {
     init {
         require(REQUEST_ID_PATTERN.matches(requestId)) { "Invalid operation request ID" }
-        require(operationType.isNotBlank()) { "Operation type must not be blank" }
-        require(toolName.isNotBlank()) { "Tool name must not be blank" }
+        require(STABLE_TOKEN_PATTERN.matches(operationType)) { "Invalid operation type" }
+        require(STABLE_TOKEN_PATTERN.matches(toolName)) { "Invalid tool name" }
+        require(targetId == null || REQUEST_ID_PATTERN.matches(targetId)) { "Invalid target ID" }
+        require(semanticReference == null || semanticReference.toByteArray(Charsets.UTF_8).size <= MAX_REFERENCE_BYTES) {
+            "Semantic reference exceeds its byte limit"
+        }
         require(schemaVersion > 0) { "Identity schema version must be positive" }
     }
 
@@ -55,12 +59,14 @@ internal data class OperationIdentity(
         }
         return MessageDigest.getInstance("SHA-256")
             .digest(encoded)
-            .joinToString(separator = "") { byte -> "%02x".format(byte) }
+            .joinToString(separator = "") { byte -> "%02x".format(byte.toInt() and 0xff) }
     }
 
     private companion object {
         const val CURRENT_SCHEMA_VERSION = 1
+        const val MAX_REFERENCE_BYTES = 512
         val REQUEST_ID_PATTERN = Regex("[A-Za-z0-9_-]{1,64}")
+        val STABLE_TOKEN_PATTERN = Regex("[A-Z0-9_]{1,40}")
         val DOMAIN_SEPARATOR = "ODIN_OPERATION_IDENTITY".toByteArray(Charsets.US_ASCII)
     }
 }
