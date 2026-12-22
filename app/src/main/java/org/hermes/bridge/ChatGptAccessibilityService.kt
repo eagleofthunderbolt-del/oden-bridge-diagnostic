@@ -2022,8 +2022,12 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val preparedSource = operationLedger?.snapshot(id)
         val preparedSourceGeneration = preparedSource?.attemptGeneration ?: -1
         if (preparedSource == null ||
-            (preparedSource.rootState != OperationRootState.RESERVED &&
-                preparedSource.rootState != OperationRootState.ACTIVE)
+            !isPreparedContextAttemptEligible(
+                preparedSource.rootState,
+                preparedSource.attemptState,
+                preparedSource.attemptGeneration,
+                preparedSource.attemptGeneration ?: -1
+            )
         ) {
             recordEvent(System.currentTimeMillis(), "CONTEXT_HANDOFF_BLOCKED", CHATGPT_PACKAGE,
                 "id=" + id + " reason=PREPARED_SOURCE_NOT_LIVE")
