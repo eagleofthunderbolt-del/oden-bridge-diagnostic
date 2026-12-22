@@ -280,6 +280,98 @@ class ChatGptAccessibilityService : AccessibilityService() {
             "reason=" + reason + " pending_work_disabled=true")
     }
 
+    private fun markerOperationIdentity(
+        requestId: String,
+        toolName: String,
+        targetId: String? = null
+    ): OperationIdentity? = runCatching {
+        OperationIdentity(
+            requestId = requestId,
+            origin = OperationOrigin.MARKER,
+            operationType = if (toolName == OdinTool.CONFIRM_NOT_SENT.name) "RECOVERY_COMMAND" else "MARKER_ACTION",
+            toolName = toolName,
+            targetId = targetId
+        )
+    }.getOrNull()
+
+    private fun heartbeatOperationIdentity(requestId: String): OperationIdentity =
+        OperationIdentity(
+            requestId = requestId,
+            origin = OperationOrigin.HEARTBEAT,
+            operationType = "HEARTBEAT",
+            toolName = "HEARTBEAT"
+        )
+
+    private fun contextResumeOperationIdentity(
+        requestId: String,
+        snapshot: String
+    ): OperationIdentity = OperationIdentity(
+        requestId = requestId,
+        origin = OperationOrigin.CONTEXT_HANDOFF,
+        operationType = "CONTEXT_RESUME",
+        toolName = "CONTEXT_RESUME",
+        semanticReference = "snapshot-sha256:" + sha256Hex(snapshot)
+    )
+
+    private fun sha256Hex(value: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+
+    private fun reserveLedgerOperation(identity: OperationIdentity): Boolean {
+        if (!operationLedgerReady) return false
+        val ledger = operationLedger ?: return false
+        return when (ledger.reserveOperation(identity, System.currentTimeMillis())) {
+            LedgerAdmission.CREATED, LedgerAdmission.ALREADY_EXISTS -> {
+                val snapshot = ledger.snapshot(identity.requestId) ?: return false
+                snapshot.identityDigest == identity.digestHex() &&
+                    (snapshot.rootState == OperationRootState.RESERVED ||
+                        snapshot.rootState == OperationRootState.ACTIVE)
+            }
+            else -> false
+        }
+    }
+
+    private fun reserveAndStageLedgerOperation(
+        identity: OperationIdentity,
+        result: String
+    ): Boolean {
+        if (!reserveLedgerOperation(identity)) return false
+        val transition = operationLedger?.stageInitialAttempt(
+            identity, result, System.currentTimeMillis()
+        ) ?: return false
+        return transition == LedgerTransition.APPLIED ||
+            transition == LedgerTransition.ALREADY_APPLIED
+    }
+
+    private fun canResumeLedgerPending(requestId: String, result: String): Boolean {
+        if (!operationLedgerReady) return false
+        val ledger = operationLedger ?: return false
+        val snapshot = ledger.snapshot(requestId) ?: return false
+        val generation = snapshot.attemptGeneration ?: return false
+        return ledger.canResumeStagedAttempt(
+            requestId, snapshot.identityDigest, generation, result
+        )
+    }
+
+    private fun completeLedgerPending(
+        requestId: String,
+        result: String,
+        verified: Boolean
+    ): Boolean {
+        if (!operationLedgerReady) return false
+        val ledger = operationLedger ?: return false
+        val snapshot = ledger.snapshot(requestId) ?: return false
+        val generation = snapshot.attemptGeneration ?: return false
+        val transition = if (verified) {
+            ledger.markVerified(requestId, generation, result, System.currentTimeMillis())
+        } else {
+            ledger.markUnknown(requestId, generation, result, System.currentTimeMillis())
+        }
+        return transition == LedgerTransition.APPLIED ||
+            transition == LedgerTransition.ALREADY_APPLIED
+    }
+
     // Accessibility can emit many content-change callbacks for one visual update.
     // Coalesce them into one bounded scan instead of traversing the UI tree per callback.
     private var pendingAccessibilityPackage = ""
