@@ -776,12 +776,15 @@ internal class OperationLedger(
         return try {
             db.beginTransaction()
             val root = readRoot(db, requestId) ?: return LedgerTransition.REJECTED
-            if (root.state != OperationRootState.ACTIVE) return LedgerTransition.REJECTED
             val attempt = readAttempt(db, requestId, generation) ?: return LedgerTransition.REJECTED
-            if (attempt.state == attemptState && attempt.resultDigest == digest) {
+            if (root.state == rootState &&
+                attempt.state == attemptState &&
+                attempt.resultDigest == digest
+            ) {
                 db.setTransactionSuccessful()
                 return LedgerTransition.ALREADY_APPLIED
             }
+            if (root.state != OperationRootState.ACTIVE) return LedgerTransition.REJECTED
             if (attempt.state != SendAttemptState.DISPATCH_INTENT || attempt.resultDigest != digest) {
                 return LedgerTransition.REJECTED
             }
