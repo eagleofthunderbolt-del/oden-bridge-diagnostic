@@ -17,10 +17,12 @@ import org.robolectric.annotation.Config
 class QuarantinedPayloadStoreTest {
     private val context: Context = RuntimeEnvironment.getApplication()
     private val prefs = context.getSharedPreferences("quarantine_payload_store_test", Context.MODE_PRIVATE)
+    private val databaseName = "quarantine_payload_tombstone.db"
 
     @After
     fun cleanUp() {
         prefs.edit().clear().commit()
+        context.deleteDatabase(databaseName)
     }
 
     @Test
@@ -73,6 +75,48 @@ class QuarantinedPayloadStoreTest {
         assertNull(store.read("export-1"))
         assertTrue(store.list().isEmpty())
         // The archive has no API capable of deleting the independent SQLite ledger.
+    }
+
+    @Test
+    fun deletingExportedPayloadNeverDeletesPermanentUnknownReplayTombstone() {
+        val ledger = OperationLedger(context, databaseName)
+        assertTrue(ledger.bootstrapLegacyState("", "", null, 1L))
+        val identity = OperationIdentity(
+            requestId = "unknown-export-1",
+            origin = OperationOrigin.MARKER,
+            operationType = "MARKER_ACTION",
+            toolName = "DEVICE_TIME"
+        )
+        val result = "ODIN_RESULT id=unknown-export-1 tool=DEVICE_TIME"
+        assertEquals(LedgerAdmission.CREATED, ledger.reserveOperation(identity, 2L))
+        assertEquals(LedgerTransition.APPLIED, ledger.stageInitialAttempt(identity, result, 3L))
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.beginDispatch(identity.requestId, identity.digestHex(), 1, result, 4L)
+        )
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markUnknown(identity.requestId, 1, result, 5L)
+        )
+
+        val store = QuarantinedPayloadStore(prefs)
+        assertEquals(QuarantineArchiveResult.STORED, store.archive(identity.requestId, result))
+        assertTrue(store.markExported(identity.requestId))
+        assertTrue(store.deleteAfterExport(identity.requestId))
+        assertNull(store.read(identity.requestId))
+
+        assertEquals(
+            LedgerAdmission.ALREADY_EXISTS,
+            ledger.reserveOperation(identity, 6L)
+        )
+        assertFalse(ledger.canResumeStagedAttempt(
+            identity.requestId, identity.digestHex(), 1, result
+        ))
+        assertEquals(
+            OperationRootState.QUARANTINED_UNKNOWN,
+            ledger.snapshot(identity.requestId)?.rootState
+        )
+        ledger.close()
     }
 
     @Test
