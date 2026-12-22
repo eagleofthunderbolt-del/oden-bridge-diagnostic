@@ -1398,7 +1398,13 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val identity = if (isPostUpdateReport) {
             val parentId = prefs.getString("updater_request_id", null)
                 ?: requestId.removeSuffix("_post")
-            updaterPostReportOperationIdentity(requestId, parentId)
+            val parent = operationLedger?.snapshot(parentId)
+            if (parent == null || parent.rootState != OperationRootState.VERIFIED_TERMINAL) {
+                recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_BLOCKED", CHATGPT_PACKAGE,
+                    "id=" + requestId + " reason=PARENT_UPDATE_NOT_VERIFIED parent_id=" + parentId)
+                return
+            }
+            updaterPostReportOperationIdentity(requestId, parentId, parent.identityDigest)
         } else {
             markerOperationIdentity(requestId, "UPDATE_SELF")
         } ?: return
@@ -1494,7 +1500,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             .putString("updater_status_delivery", "DRAFT_SET")
             .apply()
         recordEvent(System.currentTimeMillis(), "ACTION_RESULT_INSERTED", CHATGPT_PACKAGE,
-            "id=" + requestId + " tool=UPDATE_SELF")
+            "id=" + requestId + " tool=" + identity.toolName)
         schedulePendingSend(350L)
     }
 
