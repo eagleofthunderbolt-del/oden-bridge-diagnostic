@@ -204,8 +204,10 @@ class MainActivity : Activity() {
         val archived = store.list()
         val activeId = prefs.getString("pending_action_id", null)
         val activeResult = prefs.getString("pending_action_result", null)
+        val archivedActiveResult = if (activeId.isNullOrBlank()) null else store.read(activeId)
         val activeIsUnknown = prefs.getString("pending_action_stage", null) == "QUARANTINED_UNKNOWN" &&
-            !activeId.isNullOrBlank() && !activeResult.isNullOrBlank() && store.read(activeId) == null
+            !activeId.isNullOrBlank() && !activeResult.isNullOrBlank() &&
+            archivedActiveResult != activeResult
         val labels = archived.map { item ->
             item.requestId + " · " + item.byteLength + " bytes" +
                 (if (item.exported) " · copied" else " · not copied") +
