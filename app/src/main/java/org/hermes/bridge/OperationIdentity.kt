@@ -129,5 +129,6 @@ internal fun isPostUpdateReportIdentityMismatch(
 ): Boolean {
     val exactHeader = firstLine == "ODIN_RESULT id=$requestId tool=UPDATE_SELF_POST"
     return (expectedPostReportId == requestId && !exactHeader) ||
-        (exactHeader && expectedPostReportId != null && expectedPostReportId != requestId)
+        (exactHeader && expectedPostReportId != null && expectedPostReportId != requestId) ||
+        (firstLine.contains("tool=UPDATE_SELF_POST") && !exactHeader)
 }
