@@ -126,6 +126,7 @@ class OperationIdentityTest {
         assertTrue(isPostUpdateReportHeader(expected, exact, expected))
         assertFalse(isPostUpdateReportHeader(expected, exact + " altered", expected))
         assertTrue(isPostUpdateReportIdentityMismatch(expected, exact + " altered", expected))
+        assertTrue(isPostUpdateReportIdentityMismatch(expected, exact + " extra", null))
         assertFalse(isPostUpdateReportHeader("other-id", exact, expected))
         assertTrue(isPostUpdateReportIdentityMismatch("other-id", exact, expected))
         assertTrue(isPostUpdateReportHeader(expected, exact, null))
