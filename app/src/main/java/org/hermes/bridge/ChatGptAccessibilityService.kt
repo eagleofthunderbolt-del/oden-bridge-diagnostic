@@ -283,8 +283,11 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val transition = operationLedger?.stageInitialAttempt(
             identity, result, System.currentTimeMillis()
         ) ?: return false
-        return transition == LedgerTransition.APPLIED ||
+        val staged = transition == LedgerTransition.APPLIED ||
             transition == LedgerTransition.ALREADY_APPLIED
+        return staged && bindLedgerPending(
+            identity.requestId, getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        )
     }
 
     private fun stagePendingLedgerForSend(
@@ -317,8 +320,11 @@ class ChatGptAccessibilityService : AccessibilityService() {
             if (identity.digestHex() != snapshot.identityDigest) return false
             ledger.stageInitialAttempt(identity, result, System.currentTimeMillis())
         }
-        return transition == LedgerTransition.APPLIED ||
+        val staged = transition == LedgerTransition.APPLIED ||
             transition == LedgerTransition.ALREADY_APPLIED
+        return staged && bindLedgerPending(
+            requestId, prefs
+        )
     }
 
     private fun bindLedgerPending(
