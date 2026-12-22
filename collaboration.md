@@ -240,3 +240,10 @@ Build the device-side tool layer as a small typed registry around the existing s
 - Robolectric tests have been added but have not been executed in this session. No physical-device testing has been performed.
 - Wilbur's latest independent review predates the service integration. Orville requested a fresh adversarial review of the current head, especially startup ordering, context crash boundaries, post-install updater child identity, producer admission, and final-click placement. Await his actual response before merge.
 - Do not merge PR #8 until CI passes on the integrated head and Wilbur's independent source review finds no remaining blocker. Physical-device verification remains outstanding.
+
+
+### Post-install updater child hardening
+- Traced `UpdateManager.stagePostUpdateReport()`: the post-install report is a distinct child request, not another callback phase on the initial UPDATE_SELF root. Its identity is now `UPDATER / UPDATE_REPORT / UPDATE_SELF_POST` and its semantic reference includes both the full parent request ID and the parent's SHA-256 identity digest.
+- `UpdateManager` persists the full parent ID separately from the bounded child report ID. Queue admission requires the parent root to exist as VERIFIED_TERMINAL; `OperationLedger.reserveUpdaterChildOperation()` independently checks the parent's exact digest, terminal state, origin, operation type and tool before reserving the child.
+- Legacy post-update reports without a verifiable parent identity are intentionally blocked rather than guessed. The child has its own permanent identity and send-attempt lifecycle.
+- Added tests for updater child identity binding, rejection before parent verification, and parent-digest mismatch. The post-install child lifecycle test now verifies the parent operation first, then reserves and verifies the child.
