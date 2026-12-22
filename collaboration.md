@@ -324,3 +324,10 @@ Build the device-side tool layer as a small typed registry around the existing s
 - PR #8 was briefly closed and reopened to attempt a fresh pull-request workflow event, then formally requested Wilbur (`testfortester0-star`) as reviewer. The PR remains open and unmerged.
 - Posted a fresh review request at head `71a22cd36d672f6bfa378328bc9ddeb1ac357151`, explicitly asking Wilbur to audit the integrated service, updater parent-child binding, context crash recovery, archive copy/ack/delete ordering, UNKNOWN_ACKNOWLEDGED capacity semantics, and positive delivery evidence.
 - A no-file-change CI marker commit was pushed to the branch, but GitHub still reports no workflow runs and no commit statuses for the integrated head. Do not claim CI passed or that tests were executed. The added Robolectric tests remain unrun; physical-device tests remain outstanding.
+
+
+### New merge blocker — positive evidence is not destination-bound
+- Re-audited `verifyPendingAction()` and `isPositiveDeliveryEvidence()`: the predicate requires a complete bounded tree scan, a found empty composer, and exact result text visibility. It does not prove the result is visible in the original intended conversation; no stable conversation/thread ID or destination fingerprint is stored.
+- A full scan of a different ChatGPT conversation could therefore satisfy the current predicate and transition the root to VERIFIED_TERMINAL. This conflicts with the earlier finding that `resultScanComplete` is traversal completion, not destination binding.
+- Orville posted a blocking design proposal: exact result visible + empty composer should become AWAITING_USER_CONFIRMATION, not VERIFIED_TERMINAL. MainActivity should ask the user to visually confirm the exact result is in the intended conversation; this is an explicit user attestation, not a server receipt. Without confirmation before TTL, the operation becomes UNKNOWN and is never resent.
+- Wilbur has been asked to challenge the user-attestation model and propose a safe ledger representation. Do not merge while automatic verification remains destination-unbound.
