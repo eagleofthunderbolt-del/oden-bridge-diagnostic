@@ -225,8 +225,7 @@ internal class OperationLedger(
         val legacyBytes = legacyQuarantine.sumOf { identityByteCount(it.first, it.second) } +
             legacyProcessed.sumOf { identityByteCount(it, "LEGACY") } +
             (pending?.let { identityByteCount(it.requestId, it.toolName) } ?: 0)
-        val legacyUnresolvedCount = legacyQuarantine.size +
-            if (pending != null && pending.stage != "WAITING_NEW_CHAT") 1 else 0
+        val legacyUnresolvedCount = legacyQuarantine.size + if (pending != null) 1 else 0
         if (legacyIds.size > maxPermanentIdentities ||
             legacyBytes > maxIdentityBytes ||
             legacyUnresolvedCount > maxUnresolvedRoots
@@ -892,6 +891,9 @@ internal class OperationLedger(
             putMeta(db, META_MIGRATION_ERROR, reason)
             putMeta(db, META_MIGRATION_BLOCKED_AT, now.toString())
             db.setTransactionSuccessful()
+        } catch (_: Exception) {
+            // Bootstrap still returns false. A failed diagnostic write must not
+            // turn malformed legacy state into an admitted operation.
         } finally {
             if (db.inTransaction()) db.endTransaction()
         }
