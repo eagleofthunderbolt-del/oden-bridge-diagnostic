@@ -2982,6 +2982,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         const val PREFS_NAME = "diagnostic"
         const val KEY_MONITORING_PAUSED = "monitoring_paused"
         const val ACTION_HEARTBEAT_SETTING_CHANGED = "org.hermes.bridge.ACTION_HEARTBEAT_SETTING_CHANGED"
+        const val ACTION_QUARANTINE_ARCHIVE_CHANGED = "org.hermes.bridge.ACTION_QUARANTINE_ARCHIVE_CHANGED"
         private const val CHATGPT_PACKAGE = "com.openai.chatgpt"
         private const val MAX_NODES = 600
         private const val MAX_CHARS = 16000
