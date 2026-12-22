@@ -218,6 +218,18 @@ class ChatGptAccessibilityService : AccessibilityService() {
             }
             val expectedIdentity = when (legacyPending.toolName) {
                 "HEARTBEAT" -> heartbeatOperationIdentity(legacyPending.requestId)
+                "UPDATE_SELF_POST" -> {
+                    val reference = prefs.getString("pending_action_semantic_reference", null)
+                    if (reference.isNullOrBlank()) null else runCatching {
+                        OperationIdentity(
+                            requestId = legacyPending.requestId,
+                            origin = OperationOrigin.UPDATER,
+                            operationType = "UPDATE_REPORT",
+                            toolName = "UPDATE_SELF_POST",
+                            semanticReference = reference
+                        )
+                    }.getOrNull()
+                }
                 "CONTEXT_RESUME" -> {
                     val reference = prefs.getString("pending_action_semantic_reference", null)
                     if (reference.isNullOrBlank()) null else runCatching {
@@ -483,6 +495,19 @@ class ChatGptAccessibilityService : AccessibilityService() {
         )
     }.getOrNull()
 
+    private fun updaterPostReportOperationIdentity(
+        requestId: String,
+        parentRequestId: String
+    ): OperationIdentity? = runCatching {
+        OperationIdentity(
+            requestId = requestId,
+            origin = OperationOrigin.UPDATER,
+            operationType = "UPDATE_REPORT",
+            toolName = "UPDATE_SELF_POST",
+            semanticReference = "parent:$parentRequestId"
+        )
+    }.getOrNull()
+
     private fun heartbeatOperationIdentity(requestId: String): OperationIdentity {
         val dueAt = requestId.removePrefix("heartbeat-").toLongOrNull()
             ?: throw IllegalArgumentException("Heartbeat request ID has no due-slot generation")
@@ -592,6 +617,17 @@ class ChatGptAccessibilityService : AccessibilityService() {
                             origin = OperationOrigin.CONTEXT_HANDOFF,
                             operationType = "CONTEXT_RESUME",
                             toolName = "CONTEXT_RESUME",
+                            semanticReference = reference
+                        )
+                    }
+                    "UPDATE_SELF_POST" -> {
+                        val reference = prefs.getString("pending_action_semantic_reference", null)
+                            ?: return false
+                        OperationIdentity(
+                            requestId = requestId,
+                            origin = OperationOrigin.UPDATER,
+                            operationType = "UPDATE_REPORT",
+                            toolName = "UPDATE_SELF_POST",
                             semanticReference = reference
                         )
                     }
