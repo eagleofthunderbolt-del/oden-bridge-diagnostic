@@ -213,10 +213,15 @@ class MainActivity : Activity() {
         val result = prefs.getString("pending_action_result", null)
         val identityDigest = prefs.getString("pending_action_identity_digest", null)
         val generation = prefs.getInt("pending_action_attempt_generation", -1)
+        val submittedAt = prefs.getLong("pending_action_submit_time", 0L)
         val pendingTool = prefs.getString("pending_action_tool", "DEVICE_TIME") ?: "DEVICE_TIME"
         if (requestId.isNullOrBlank() || result.isNullOrBlank() ||
             identityDigest.isNullOrBlank() || generation <= 0 ||
-            prefs.getString("pending_action_stage", null) != "SEND_ATTEMPTED"
+            prefs.getString("pending_action_stage", null) != "SEND_ATTEMPTED" ||
+            !isUserAttestationWithinTtl(
+                submittedAt, System.currentTimeMillis(),
+                ChatGptAccessibilityService.UNCERTAIN_ACTION_TTL_MS
+            )
         ) {
             Toast.makeText(this, "There is no active delivery awaiting confirmation.", Toast.LENGTH_LONG).show()
             refreshDiagnostics()
@@ -257,6 +262,7 @@ class MainActivity : Activity() {
                 val latestResult = prefs.getString("pending_action_result", null)
                 val latestIdentity = prefs.getString("pending_action_identity_digest", null)
                 val latestGeneration = prefs.getInt("pending_action_attempt_generation", -1)
+                val latestSubmittedAt = prefs.getLong("pending_action_submit_time", 0L)
                 val latestLedger = try { OperationLedger(applicationContext) } catch (_: Exception) {
                     Toast.makeText(this, "Permanent ledger unavailable. Nothing was attested.", Toast.LENGTH_LONG).show()
                     return@setPositiveButton
@@ -266,6 +272,11 @@ class MainActivity : Activity() {
                     latestResult == result &&
                     latestIdentity == identityDigest &&
                     latestGeneration == generation &&
+                    latestSubmittedAt == submittedAt &&
+                    isUserAttestationWithinTtl(
+                        latestSubmittedAt, System.currentTimeMillis(),
+                        ChatGptAccessibilityService.UNCERTAIN_ACTION_TTL_MS
+                    ) &&
                     prefs.getString("pending_action_stage", null) == "SEND_ATTEMPTED" &&
                     latest?.rootState == OperationRootState.ACTIVE &&
                     latest.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION &&
@@ -632,10 +643,15 @@ class MainActivity : Activity() {
             !activeId.isNullOrBlank() && payloadStore.read(activeId) == null
         quarantineButton.text = "Review uncertain results (${archiveCount + if (activeUnknown) 1 else 0})"
         val pendingConfirmationId = prefs.getString("pending_action_id", null)
+        val pendingConfirmationSubmittedAt = prefs.getLong("pending_action_submit_time", 0L)
         val pendingConfirmation = if (
             prefs.getString("pending_action_stage", null) == "SEND_ATTEMPTED" &&
             !pendingConfirmationId.isNullOrBlank() &&
-            !prefs.getString("pending_action_result", null).isNullOrBlank()
+            !prefs.getString("pending_action_result", null).isNullOrBlank() &&
+            isUserAttestationWithinTtl(
+                pendingConfirmationSubmittedAt, System.currentTimeMillis(),
+                ChatGptAccessibilityService.UNCERTAIN_ACTION_TTL_MS
+            )
         ) {
             runCatching {
                 val ledger = OperationLedger(applicationContext)
