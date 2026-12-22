@@ -351,54 +351,9 @@ internal class OperationLedger(
         }
         return try {
             db.beginTransaction()
-            if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) {
-                return LedgerAdmission.MIGRATION_BLOCKED
-            }
-            val existing = readRoot(db, identity.requestId)
-            if (existing != null) {
-                db.setTransactionSuccessful()
-                return when {
-                    existing.identityDigest == LEGACY_UNVERIFIED_DIGEST -> LedgerAdmission.LEGACY_BLOCKED
-                    existing.identityDigest == identity.digestHex() -> LedgerAdmission.ALREADY_EXISTS
-                    else -> LedgerAdmission.IDENTITY_CONFLICT
-                }
-            }
-
-            val identityBytes = identityByteCount(identity)
-            val identityCount = scalarLong(db, "SELECT COUNT(*) FROM operations")
-            val storedBytes = scalarLong(db, "SELECT COALESCE(SUM(identity_bytes), 0) FROM operations")
-            val unresolvedCount = scalarLong(
-                db,
-                "SELECT COUNT(*) FROM operations WHERE state IN ('RESERVED','ACTIVE','QUARANTINED_UNKNOWN')"
-            )
-            if (identityCount >= maxPermanentIdentities ||
-                storedBytes + identityBytes > maxIdentityBytes ||
-                unresolvedCount >= maxUnresolvedRoots
-            ) {
-                db.setTransactionSuccessful()
-                return LedgerAdmission.CAPACITY_EXHAUSTED
-            }
-
-            val values = ContentValues().apply {
-                put("request_id", identity.requestId)
-                put("identity_digest", identity.digestHex())
-                put("identity_schema", identity.schemaVersion)
-                put("origin", identity.origin.wireValue)
-                put("operation_type", identity.operationType)
-                put("tool_name", identity.toolName)
-                if (identity.targetId == null) putNull("target_id") else put("target_id", identity.targetId)
-                if (identity.semanticReference == null) putNull("semantic_reference")
-                else put("semantic_reference", identity.semanticReference)
-                put("state", OperationRootState.RESERVED.name)
-                putNull("result_digest")
-                put("result_bytes", 0)
-                put("identity_bytes", identityBytes)
-                put("created_at", now)
-                put("updated_at", now)
-            }
-            db.insertOrThrow(TABLE_OPERATIONS, null, values)
+            val admission = reserveOperationInTransaction(db, identity, now)
             db.setTransactionSuccessful()
-            LedgerAdmission.CREATED
+            admission
         } catch (_: Exception) {
             LedgerAdmission.STORAGE_ERROR
         } finally {
@@ -406,6 +361,11 @@ internal class OperationLedger(
         }
     }
 
+    /**
+     * Validate the verified UPDATE_SELF parent and reserve its post-install
+     * child under the same SQLite write transaction. The parent proof and
+     * capacity/identity admission therefore share one serialization boundary.
+     */
     @Synchronized
     fun reserveUpdaterChildOperation(
         identity: OperationIdentity,
@@ -420,12 +380,16 @@ internal class OperationLedger(
             identity.semanticReference != "parent:$parentRequestId:$parentIdentityDigest"
         ) return LedgerAdmission.IDENTITY_CONFLICT
         val db = try {
-            readableDatabase
+            writableDatabase
         } catch (_: Exception) {
             return LedgerAdmission.STORAGE_ERROR
         }
-        val parent = try {
-            db.query(
+        return try {
+            db.beginTransaction()
+            if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) {
+                return LedgerAdmission.MIGRATION_BLOCKED
+            }
+            val parent = db.query(
                 TABLE_OPERATIONS,
                 arrayOf("identity_digest", "state", "origin", "operation_type", "tool_name"),
                 "request_id=?",
@@ -436,21 +400,77 @@ internal class OperationLedger(
                     cursor.getString(0), cursor.getString(1),
                     cursor.getString(2), cursor.getString(3), cursor.getString(4)
                 )
-            }
-        } catch (_: Exception) {
-            return LedgerAdmission.STORAGE_ERROR
-        } ?: return LedgerAdmission.PARENT_NOT_VERIFIED
-        if (parent[0] != parentIdentityDigest ||
-            (parent[1] != OperationRootState.VERIFIED_TERMINAL.name &&
-                parent[1] != OperationRootState.USER_ATTESTED_DELIVERY.name) ||
-            parent[2] != OperationOrigin.MARKER.wireValue ||
-            parent[3] != "MARKER_ACTION" ||
-            parent[4] != "UPDATE_SELF"
-        ) return LedgerAdmission.PARENT_NOT_VERIFIED
+            } ?: return LedgerAdmission.PARENT_NOT_VERIFIED
+            if (parent[0] != parentIdentityDigest ||
+                (parent[1] != OperationRootState.VERIFIED_TERMINAL.name &&
+                    parent[1] != OperationRootState.USER_ATTESTED_DELIVERY.name) ||
+                parent[2] != OperationOrigin.MARKER.wireValue ||
+                parent[3] != "MARKER_ACTION" ||
+                parent[4] != "UPDATE_SELF"
+            ) return LedgerAdmission.PARENT_NOT_VERIFIED
 
-        // VERIFIED_TERMINAL is immutable, so the parent cannot regress between
-        // this read and the child reservation transaction.
-        return reserveOperation(identity, now)
+            val admission = reserveOperationInTransaction(db, identity, now)
+            db.setTransactionSuccessful()
+            admission
+        } catch (_: Exception) {
+            LedgerAdmission.STORAGE_ERROR
+        } finally {
+            if (db.inTransaction()) db.endTransaction()
+        }
+    }
+
+    /**
+     * Shared reservation primitive. The caller owns the SQLite transaction;
+     * this method must never open another connection or commit independently.
+     */
+    private fun reserveOperationInTransaction(
+        db: SQLiteDatabase,
+        identity: OperationIdentity,
+        now: Long
+    ): LedgerAdmission {
+        if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) {
+            return LedgerAdmission.MIGRATION_BLOCKED
+        }
+        val existing = readRoot(db, identity.requestId)
+        if (existing != null) {
+            return when {
+                existing.identityDigest == LEGACY_UNVERIFIED_DIGEST -> LedgerAdmission.LEGACY_BLOCKED
+                existing.identityDigest == identity.digestHex() -> LedgerAdmission.ALREADY_EXISTS
+                else -> LedgerAdmission.IDENTITY_CONFLICT
+            }
+        }
+
+        val identityBytes = identityByteCount(identity)
+        val identityCount = scalarLong(db, "SELECT COUNT(*) FROM operations")
+        val storedBytes = scalarLong(db, "SELECT COALESCE(SUM(identity_bytes), 0) FROM operations")
+        val unresolvedCount = scalarLong(
+            db,
+            "SELECT COUNT(*) FROM operations WHERE state IN ('RESERVED','ACTIVE','QUARANTINED_UNKNOWN')"
+        )
+        if (identityCount >= maxPermanentIdentities ||
+            storedBytes + identityBytes > maxIdentityBytes ||
+            unresolvedCount >= maxUnresolvedRoots
+        ) return LedgerAdmission.CAPACITY_EXHAUSTED
+
+        val values = ContentValues().apply {
+            put("request_id", identity.requestId)
+            put("identity_digest", identity.digestHex())
+            put("identity_schema", identity.schemaVersion)
+            put("origin", identity.origin.wireValue)
+            put("operation_type", identity.operationType)
+            put("tool_name", identity.toolName)
+            if (identity.targetId == null) putNull("target_id") else put("target_id", identity.targetId)
+            if (identity.semanticReference == null) putNull("semantic_reference")
+            else put("semantic_reference", identity.semanticReference)
+            put("state", OperationRootState.RESERVED.name)
+            putNull("result_digest")
+            put("result_bytes", 0)
+            put("identity_bytes", identityBytes)
+            put("created_at", now)
+            put("updated_at", now)
+        }
+        db.insertOrThrow(TABLE_OPERATIONS, null, values)
+        return LedgerAdmission.CREATED
     }
 
     @Synchronized
