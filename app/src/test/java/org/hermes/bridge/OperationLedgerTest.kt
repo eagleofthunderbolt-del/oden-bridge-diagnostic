@@ -107,6 +107,55 @@ class OperationLedgerTest {
     }
 
     @Test
+    fun explicitUnknownAcknowledgementReleasesOnlyUnresolvedCapacityNotReplayIdentity() {
+        val name = "ledger_unknown_acknowledgement.db"
+        context.deleteDatabase(name)
+        val ledger = OperationLedger(context, name, maxUnresolvedRoots = 1)
+        databaseNames += name
+        assertTrue(ledger.bootstrapLegacyState("", "", null, 1L))
+        val first = identity("unknown-ack-1")
+        val firstResult = "ODIN_RESULT id=unknown-ack-1"
+        assertEquals(LedgerAdmission.CREATED, ledger.reserveOperation(first, 2L))
+        assertEquals(LedgerTransition.APPLIED, ledger.stageInitialAttempt(first, firstResult, 3L))
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.beginDispatch(first.requestId, first.digestHex(), 1, firstResult, 4L)
+        )
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markUnknown(first.requestId, 1, firstResult, 5L)
+        )
+        assertEquals(
+            LedgerAdmission.CAPACITY_EXHAUSTED,
+            ledger.reserveOperation(identity("blocked-by-unknown"), 6L)
+        )
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.acknowledgeUnknown(first.requestId, first.digestHex(), 7L)
+        )
+        assertEquals(
+            OperationRootState.UNKNOWN_ACKNOWLEDGED,
+            ledger.snapshot(first.requestId)?.rootState
+        )
+        assertEquals(
+            LedgerAdmission.CREATED,
+            ledger.reserveOperation(identity("admitted-after-ack"), 8L)
+        )
+        assertEquals(
+            LedgerAdmission.ALREADY_EXISTS,
+            ledger.reserveOperation(first, 9L)
+        )
+        assertFalse(ledger.canResumeStagedAttempt(
+            first.requestId, first.digestHex(), 1, firstResult
+        ))
+        assertEquals(
+            LedgerTransition.ALREADY_APPLIED,
+            ledger.acknowledgeUnknown(first.requestId, first.digestHex(), 10L)
+        )
+        ledger.close()
+    }
+
+    @Test
     fun postUpdateChildRequiresVerifiedUpdateSelfParentAndGetsIndependentRoot() {
         val ledger = newLedger("ledger_update_child.db")
         val parent = OperationIdentity(
