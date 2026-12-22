@@ -80,6 +80,10 @@ class OperationLedgerTest {
         val awaiting = ledger.snapshot(operation.requestId)!!
         assertEquals(OperationRootState.ACTIVE, awaiting.rootState)
         assertEquals(SendAttemptState.AWAITING_USER_CONFIRMATION, awaiting.attemptState)
+        assertEquals(
+            LedgerTransition.REJECTED,
+            ledger.markVerified(operation.requestId, 1, result, 20L)
+        )
 
         assertEquals(
             LedgerTransition.REJECTED,
@@ -108,6 +112,14 @@ class OperationLedgerTest {
         val terminal = ledger.snapshot(operation.requestId)!!
         assertEquals(OperationRootState.USER_ATTESTED_DELIVERY, terminal.rootState)
         assertEquals(SendAttemptState.USER_ATTESTED_DELIVERY, terminal.attemptState)
+        val eventCount = ledger.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM callback_events WHERE root_request_id=? AND phase=? AND generation=? AND result_digest=? AND result_bytes=? AND accepted=1 AND created_at=?",
+            arrayOf(
+                operation.requestId, "USER_ATTESTED_DELIVERY", "1",
+                sha256Utf8Hex(result), result.toByteArray(Charsets.UTF_8).size.toString(), "23"
+            )
+        ).use { cursor -> cursor.moveToFirst(); cursor.getLong(0) }
+        assertEquals(1L, eventCount)
         assertEquals(LedgerAdmission.ALREADY_EXISTS, ledger.reserveOperation(operation, 25L))
         assertFalse(ledger.canResumeStagedAttempt(
             operation.requestId, operation.digestHex(), 1, result
