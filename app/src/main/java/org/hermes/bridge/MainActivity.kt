@@ -252,6 +252,10 @@ class MainActivity : Activity() {
             .setNegativeButton("Close", null)
         if (archived) {
             builder.setNeutralButton("Acknowledge & delete") { _, _ ->
+                if (!store.isExported(requestId)) {
+                    Toast.makeText(this, "Copy the result before acknowledging and deleting it.", Toast.LENGTH_LONG).show()
+                    return@setNeutralButton
+                }
                 val ledger = try { OperationLedger(applicationContext) } catch (_: Exception) { null }
                 val snapshot = ledger?.snapshot(requestId)
                 val acknowledgement = when (snapshot?.rootState) {
