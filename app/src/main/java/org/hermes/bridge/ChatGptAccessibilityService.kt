@@ -1385,7 +1385,14 @@ class ChatGptAccessibilityService : AccessibilityService() {
     private fun queueUpdaterResult(requestId: String, result: String) {
         if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        val identity = markerOperationIdentity(requestId, "UPDATE_SELF") ?: return
+        val isPostUpdateReport = result.contains("tool=UPDATE_SELF_POST")
+        val identity = if (isPostUpdateReport) {
+            val parentId = prefs.getString("updater_request_id", null)
+                ?: requestId.removeSuffix("_post")
+            updaterPostReportOperationIdentity(requestId, parentId)
+        } else {
+            markerOperationIdentity(requestId, "UPDATE_SELF")
+        } ?: return
         if (!reserveLedgerOperation(identity)) {
             recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_BLOCKED", CHATGPT_PACKAGE,
                 "id=" + requestId + " reason=LEDGER_ADMISSION_DENIED")
@@ -1406,7 +1413,8 @@ class ChatGptAccessibilityService : AccessibilityService() {
             val saved = prefs.edit()
                 .putString("pending_action_id", requestId)
                 .putString("pending_action_result", result)
-                .putString("pending_action_tool", "UPDATE_SELF")
+                .putString("pending_action_tool", identity.toolName)
+                .putString("pending_action_semantic_reference", identity.semanticReference)
                 .putString("pending_action_stage", "WAITING_NEW_CHAT")
                 .putString("updater_status_delivery", "WAITING_NEW_CHAT")
                 .commit()
@@ -1439,7 +1447,8 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val pendingSaved = prefs.edit()
             .putString("pending_action_id", requestId)
             .putString("pending_action_result", result)
-            .putString("pending_action_tool", "UPDATE_SELF")
+            .putString("pending_action_tool", identity.toolName)
+            .putString("pending_action_semantic_reference", identity.semanticReference)
             .putString("pending_action_stage", "SETTING_DRAFT")
             .putLong("pending_action_detected_time", System.currentTimeMillis())
             .commit()
