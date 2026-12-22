@@ -835,28 +835,21 @@ class ChatGptAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun completeLedgerPending(
-        requestId: String,
-        result: String,
-        verified: Boolean
-    ): Boolean {
+    private fun completeLedgerUnknown(requestId: String, result: String): Boolean {
         if (!operationLedgerReady) return false
         val ledger = operationLedger ?: return false
         val snapshot = ledger.snapshot(requestId) ?: return false
         if (!ledger.matchesSavedResult(requestId, result)) return false
-        if (verified && snapshot.rootState == OperationRootState.VERIFIED_TERMINAL) return true
-        if (!verified && snapshot.rootState == OperationRootState.QUARANTINED_UNKNOWN) return true
+        if (snapshot.rootState == OperationRootState.QUARANTINED_UNKNOWN) return true
         if (snapshot.rootState != OperationRootState.ACTIVE) return false
         val generation = snapshot.attemptGeneration ?: return false
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (prefs.getString("pending_action_identity_digest", null) != snapshot.identityDigest ||
             prefs.getInt("pending_action_attempt_generation", -1) != generation
         ) return false
-        val transition = if (verified) {
-            ledger.markVerified(requestId, generation, result, System.currentTimeMillis())
-        } else {
-            ledger.markUnknown(requestId, generation, result, System.currentTimeMillis())
-        }
+        val transition = ledger.markUnknown(
+            requestId, generation, result, System.currentTimeMillis()
+        )
         return transition == LedgerTransition.APPLIED ||
             transition == LedgerTransition.ALREADY_APPLIED
     }
@@ -2849,7 +2842,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             prefs.getString("pending_action_verification_state", "") != "UNCERTAIN"
         ) return
         val result = prefs.getString("pending_action_result", null) ?: return
-        if (!completeLedgerPending(requestId, result, verified = false)) {
+        if (!completeLedgerUnknown(requestId, result)) {
             recordEvent(quarantinedAt, "ACTION_QUARANTINE_BLOCKED", CHATGPT_PACKAGE,
                 "id=" + requestId + " reason=DURABLE_UNKNOWN_COMMIT_FAILED active_slot_retained=true")
             return
