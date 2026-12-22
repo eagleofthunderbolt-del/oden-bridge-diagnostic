@@ -1306,6 +1306,15 @@ class ChatGptAccessibilityService : AccessibilityService() {
                         submittedAt,
                         now
                     )
+                    if (prefs.getString("pending_action_id", null) == requestId &&
+                        prefs.getString("pending_action_stage", null) == "SEND_ATTEMPTED" &&
+                        operationLedger?.snapshot(requestId)?.attemptState ==
+                            SendAttemptState.AWAITING_USER_CONFIRMATION
+                    ) {
+                        schedulePendingVerification(requestId, 60_000L)
+                    }
+                } else {
+                    schedulePendingVerification(requestId, 60_000L)
                 }
             } else {
                 schedulePendingVerification(
