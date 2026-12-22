@@ -14,7 +14,6 @@ import java.security.MessageDigest
 internal enum class OperationOrigin(val wireValue: String) {
     MARKER("marker"),
     HEARTBEAT("heartbeat"),
-    UPDATER("updater"),
     CONTEXT_HANDOFF("context_handoff"),
     UPDATER("updater")
 }
@@ -64,9 +63,6 @@ internal data class OperationIdentity(
             OperationOrigin.CONTEXT_HANDOFF ->
                 operationType == "CONTEXT_RESUME" && toolName == "CONTEXT_RESUME" &&
                     targetId == null && !semanticReference.isNullOrBlank()
-            OperationOrigin.UPDATER ->
-                operationType == "UPDATE_REPORT" && toolName == "UPDATE_SELF_POST" &&
-                    targetId == null && semanticReference?.matches(UPDATER_PARENT_PATTERN) == true
         }
         require(validPair) { "Operation origin/type/tool pairing is not registered" }
     }
