@@ -459,6 +459,106 @@ class OperationLedgerTest {
     }
 
     @Test
+    fun dispatchTransactionFailureRollsBackAndRemainsPreDispatchAfterReopen() {
+        val name = "ledger_dispatch_rollback.db"
+        val operation = identity("dispatch-rollback-1")
+        val result = "ODIN_RESULT id=dispatch-rollback-1"
+        val ledger = newLedger(name)
+        assertEquals(LedgerAdmission.CREATED, ledger.reserveOperation(operation, 10L))
+        assertEquals(LedgerTransition.APPLIED, ledger.stageInitialAttempt(operation, result, 11L))
+        ledger.writableDatabase.execSQL(
+            """
+            CREATE TRIGGER fail_dispatch_intent
+            BEFORE UPDATE ON send_attempts
+            WHEN NEW.state = 'DISPATCH_INTENT'
+            BEGIN
+                SELECT RAISE(ABORT, 'injected dispatch transaction failure');
+            END
+            """.trimIndent()
+        )
+        assertEquals(
+            LedgerTransition.STORAGE_ERROR,
+            ledger.beginDispatch(operation.requestId, operation.digestHex(), 1, result, 12L)
+        )
+        ledger.writableDatabase.execSQL("DROP TRIGGER fail_dispatch_intent")
+        ledger.close()
+
+        val reopened = OperationLedger(context, name)
+        databaseNames += name
+        assertTrue(reopened.bootstrapLegacyState("", "", null, 20L))
+        assertTrue(reopened.canResumeStagedAttempt(
+            operation.requestId, operation.digestHex(), 1, result
+        ))
+        assertEquals(
+            LedgerTransition.APPLIED,
+            reopened.beginDispatch(operation.requestId, operation.digestHex(), 1, result, 21L)
+        )
+        reopened.close()
+    }
+
+    @Test
+    fun legacyImportFailureRollsBackAllRowsAndCanRetryAfterRepair() {
+        val name = "ledger_legacy_import_rollback.db"
+        val ledger = newLedgerWithoutBootstrap(name)
+        ledger.writableDatabase.execSQL(
+            """
+            CREATE TRIGGER fail_legacy_import
+            BEFORE INSERT ON operations
+            WHEN NEW.request_id = 'legacy-import-2'
+            BEGIN
+                SELECT RAISE(ABORT, 'injected legacy import failure');
+            END
+            """.trimIndent()
+        )
+        val history = listOf(
+            "100|legacy-import-1|DEVICE_TIME|SEND_ATTEMPTED|0|90|UNKNOWN_NOT_REPLAYED",
+            "101|legacy-import-2|DEVICE_STATUS|SEND_ATTEMPTED|0|91|UNKNOWN_NOT_REPLAYED"
+        ).joinToString("\\n")
+        assertFalse(ledger.bootstrapLegacyState(history, "", null, 200L))
+        assertEquals(null, ledger.snapshot("legacy-import-1"))
+        ledger.writableDatabase.execSQL("DROP TRIGGER fail_legacy_import")
+        assertTrue(ledger.bootstrapLegacyState(history, "", null, 201L))
+        assertEquals(
+            OperationRootState.QUARANTINED_UNKNOWN,
+            ledger.snapshot("legacy-import-1")?.rootState
+        )
+        assertEquals(
+            OperationRootState.QUARANTINED_UNKNOWN,
+            ledger.snapshot("legacy-import-2")?.rootState
+        )
+        ledger.close()
+    }
+
+    @Test
+    fun continuationGenerationSurvivesCloseAndReopen() {
+        val name = "ledger_context_generation_restart.db"
+        val operation = identity("context-generation-restart")
+        val original = "ODIN_RESULT id=context-generation-restart"
+        val continuation = "resume-odin snapshot plus result"
+        val ledger = newLedger(name)
+        assertEquals(LedgerAdmission.CREATED, ledger.reserveOperation(operation, 10L))
+        assertEquals(LedgerTransition.APPLIED, ledger.stageInitialAttempt(operation, original, 11L))
+        assertEquals(
+            LedgerTransition.APPLIED to 2,
+            ledger.stageContinuationAttempt(operation.requestId, operation.digestHex(), 1, continuation, 12L)
+        )
+        ledger.close()
+
+        val reopened = OperationLedger(context, name)
+        databaseNames += name
+        assertTrue(reopened.bootstrapLegacyState("", "", null, 20L))
+        assertEquals(2, reopened.snapshot(operation.requestId)?.attemptGeneration)
+        assertTrue(reopened.canResumeStagedAttempt(
+            operation.requestId, operation.digestHex(), 2, continuation
+        ))
+        assertEquals(
+            LedgerTransition.ALREADY_APPLIED to 2,
+            reopened.stageContinuationAttempt(operation.requestId, operation.digestHex(), 2, continuation, 21L)
+        )
+        reopened.close()
+    }
+
+    @Test
     fun reservedRootCanBeStagedAfterRestartWhenPreferenceCommitWonRace() {
         val name = "ledger_reserved_restart_stage.db"
         val operation = identity("reserved-restart-1")
