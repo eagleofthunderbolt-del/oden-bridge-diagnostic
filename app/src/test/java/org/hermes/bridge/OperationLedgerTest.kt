@@ -927,6 +927,50 @@ class OperationLedgerTest {
     }
 
     @Test
+    fun updaterChildInsertFailureRollsBackTheParentValidationTransaction() {
+        val ledger = newLedger("ledger_updater_child_insert_failure.db")
+        val parent = identity("update-child-insert-failure", "UPDATE_SELF")
+        val parentResult = "ODIN_RESULT id=update-child-insert-failure tool=UPDATE_SELF"
+        stageAndBegin(ledger, parent, parentResult, 10L)
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markAwaitingUserConfirmation(
+                parent.requestId, parent.digestHex(), 1, parentResult, 13L
+            )
+        )
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markUserAttestedDelivery(
+                parent.requestId, parent.digestHex(), 1, parentResult, 14L
+            )
+        )
+        val child = OperationIdentity(
+            requestId = "update-child-insert-failure_post",
+            origin = OperationOrigin.UPDATER,
+            operationType = "UPDATE_REPORT",
+            toolName = "UPDATE_SELF_POST",
+            semanticReference = "parent:" + parent.requestId + ":" + parent.digestHex()
+        )
+        ledger.writableDatabase.execSQL(
+            "CREATE TRIGGER reject_test_child BEFORE INSERT ON operations " +
+                "WHEN NEW.request_id='update-child-insert-failure_post' " +
+                "BEGIN SELECT RAISE(ABORT, 'injected child insert failure'); END"
+        )
+
+        assertEquals(
+            LedgerAdmission.STORAGE_ERROR,
+            ledger.reserveUpdaterChildOperation(
+                child, parent.requestId, parent.digestHex(), 15L
+            )
+        )
+        assertEquals(null, ledger.snapshot(child.requestId))
+        assertEquals(
+            OperationRootState.USER_ATTESTED_DELIVERY,
+            ledger.snapshot(parent.requestId)?.rootState
+        )
+    }
+
+    @Test
     fun updaterPostInstallChildIsRejectedUntilParentIsVerified() {
         val ledger = newLedger("ledger_updater_child_parent_gate.db")
         val parent = identity("update-parent-not-ready", "UPDATE_SELF")
