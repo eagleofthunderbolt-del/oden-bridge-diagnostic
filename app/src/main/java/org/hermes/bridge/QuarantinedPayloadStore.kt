@@ -142,16 +142,23 @@ internal class QuarantinedPayloadStore(
 
     @Synchronized
     fun totalBytes(): Int = try {
-        storedIds().sumOf { id ->
-            preferences.getString(payloadKey(id), null)
-                ?.toByteArray(Charsets.UTF_8)?.size ?: return 0
+        var total = 0
+        for (id in storedIds()) {
+            val payload = preferences.getString(payloadKey(id), null) ?: return 0
+            total += payload.toByteArray(Charsets.UTF_8).size
         }
+        total
     } catch (_: Exception) {
         0
     }
 
-    private fun storedIds(): Set<String> =
-        preferences.getStringSet(KEY_IDS, emptySet())?.toSet() ?: emptySet()
+    private fun storedIds(): Set<String> {
+        val ids = preferences.getStringSet(KEY_IDS, emptySet())?.toSet() ?: emptySet()
+        if (ids.any { !REQUEST_ID_PATTERN.matches(it) }) {
+            throw IllegalStateException("Quarantine archive contains an invalid request ID")
+        }
+        return ids
+    }
 
     private fun payloadKey(requestId: String): String = KEY_PREFIX + requestId
     private fun exportedKey(requestId: String): String = KEY_EXPORTED_PREFIX + requestId
