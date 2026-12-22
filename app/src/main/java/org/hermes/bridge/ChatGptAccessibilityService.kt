@@ -115,14 +115,17 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (legacyPending != null && legacyPending.stage != "WAITING_NEW_CHAT" &&
             legacyPending.stage != "SEND_ATTEMPTED"
         ) {
-            val staged = ledger.stageLegacyAttempt(
-                legacyPending.requestId, legacyPending.result, System.currentTimeMillis()
-            )
-            if (staged != LedgerTransition.APPLIED && staged != LedgerTransition.ALREADY_APPLIED) {
-                recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
-                    "reason=LEGACY_PENDING_STAGE_FAILED state=" + staged.name)
-                ledger.close()
-                return
+            val legacySnapshot = ledger.snapshot(legacyPending.requestId)
+            if (legacySnapshot?.identityDigest == "LEGACY_UNVERIFIED") {
+                val staged = ledger.stageLegacyAttempt(
+                    legacyPending.requestId, legacyPending.result, System.currentTimeMillis()
+                )
+                if (staged != LedgerTransition.APPLIED && staged != LedgerTransition.ALREADY_APPLIED) {
+                    recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                        "reason=LEGACY_PENDING_STAGE_FAILED state=" + staged.name)
+                    ledger.close()
+                    return
+                }
             }
         }
         operationLedger = ledger
