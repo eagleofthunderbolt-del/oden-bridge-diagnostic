@@ -753,6 +753,12 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val result = prefs.getString("pending_action_result", null) ?: return
         val ledger = operationLedger ?: return
         val snapshot = ledger.snapshot(requestId) ?: return
+        if (snapshot.rootState == OperationRootState.UNKNOWN_ACKNOWLEDGED) {
+            clearPendingAction()
+            recordEvent(System.currentTimeMillis(), "ACTION_QUARANTINE_ACKNOWLEDGED", CHATGPT_PACKAGE,
+                "id=" + requestId + " replay_tombstone_retained=true")
+            return
+        }
         if (snapshot.rootState != OperationRootState.QUARANTINED_UNKNOWN ||
             !ledger.matchesSavedResult(requestId, result)
         ) return
