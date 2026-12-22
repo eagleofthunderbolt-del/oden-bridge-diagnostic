@@ -1,6 +1,8 @@
 package org.hermes.bridge
 
+import android.content.ContentValues
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -104,6 +106,120 @@ class OperationLedgerTest {
         assertNotNull(snapshot)
         assertEquals(OperationRootState.QUARANTINED_UNKNOWN, snapshot?.rootState)
         assertEquals(SendAttemptState.UNKNOWN, snapshot?.attemptState)
+    }
+
+    @Test
+    fun versionOneSqliteLedgerUpgradesNonDestructivelyToVersionTwo() {
+        val name = "ledger_v1_to_v2_migration.db"
+        context.deleteDatabase(name)
+        val file = context.getDatabasePath(name)
+        file.parentFile?.mkdirs()
+        val oldDb = SQLiteDatabase.openOrCreateDatabase(file, null)
+        oldDb.execSQL(
+            """
+            CREATE TABLE operations (
+                request_id TEXT PRIMARY KEY NOT NULL,
+                identity_digest TEXT NOT NULL,
+                identity_schema INTEGER NOT NULL,
+                origin TEXT NOT NULL,
+                operation_type TEXT NOT NULL,
+                tool_name TEXT NOT NULL,
+                target_id TEXT,
+                semantic_reference TEXT,
+                state TEXT NOT NULL,
+                result_digest TEXT,
+                result_bytes INTEGER NOT NULL DEFAULT 0,
+                identity_bytes INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        oldDb.execSQL(
+            """
+            CREATE TABLE send_attempts (
+                request_id TEXT NOT NULL,
+                generation INTEGER NOT NULL,
+                state TEXT NOT NULL,
+                result_digest TEXT NOT NULL,
+                result_bytes INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY(request_id, generation),
+                FOREIGN KEY(request_id) REFERENCES operations(request_id) ON DELETE RESTRICT
+            )
+            """.trimIndent()
+        )
+        oldDb.execSQL(
+            """
+            CREATE TABLE callback_events (
+                root_request_id TEXT NOT NULL,
+                phase TEXT NOT NULL,
+                generation INTEGER NOT NULL,
+                result_digest TEXT NOT NULL,
+                result_bytes INTEGER NOT NULL,
+                accepted INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY(root_request_id, phase, generation),
+                FOREIGN KEY(root_request_id) REFERENCES operations(request_id) ON DELETE RESTRICT
+            )
+            """.trimIndent()
+        )
+        oldDb.execSQL("CREATE TABLE ledger_meta (meta_key TEXT PRIMARY KEY NOT NULL, meta_value TEXT NOT NULL)")
+        oldDb.execSQL("CREATE INDEX operations_state_idx ON operations(state)")
+        oldDb.execSQL("CREATE INDEX attempts_state_idx ON send_attempts(request_id, state)")
+        oldDb.insertOrThrow("ledger_meta", null, ContentValues().apply {
+            put("meta_key", "legacy_migration_status")
+            put("meta_value", "COMPLETE")
+        })
+        val identityDigest = "a".repeat(64)
+        val resultDigest = "b".repeat(64)
+        oldDb.insertOrThrow("operations", null, ContentValues().apply {
+            put("request_id", "migration-root")
+            put("identity_digest", identityDigest)
+            put("identity_schema", 1)
+            put("origin", "marker")
+            put("operation_type", "MARKER_ACTION")
+            put("tool_name", "DEVICE_TIME")
+            putNull("target_id")
+            putNull("semantic_reference")
+            put("state", OperationRootState.QUARANTINED_UNKNOWN.name)
+            put("result_digest", resultDigest)
+            put("result_bytes", 10)
+            put("identity_bytes", 128)
+            put("created_at", 100L)
+            put("updated_at", 101L)
+        })
+        oldDb.insertOrThrow("send_attempts", null, ContentValues().apply {
+            put("request_id", "migration-root")
+            put("generation", 1)
+            put("state", SendAttemptState.UNKNOWN.name)
+            put("result_digest", resultDigest)
+            put("result_bytes", 10)
+            put("created_at", 100L)
+            put("updated_at", 101L)
+        })
+        oldDb.version = 1
+        oldDb.close()
+
+        val upgraded = OperationLedger(context, name)
+        val db = upgraded.writableDatabase
+        assertEquals(2, db.version)
+        val schemaVersion = db.query(
+            "ledger_meta", arrayOf("meta_value"), "meta_key=?",
+            arrayOf("state_schema_version"), null, null, null
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        assertEquals("2", schemaVersion)
+        assertEquals(
+            OperationRootState.QUARANTINED_UNKNOWN,
+            upgraded.snapshot("migration-root")?.rootState
+        )
+        assertEquals(
+            SendAttemptState.UNKNOWN,
+            upgraded.snapshot("migration-root")?.attemptState
+        )
+        assertEquals(identityDigest, upgraded.snapshot("migration-root")?.identityDigest)
+        upgraded.close()
     }
 
     @Test
