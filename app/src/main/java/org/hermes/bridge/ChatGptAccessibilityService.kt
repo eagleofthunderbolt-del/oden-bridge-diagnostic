@@ -2084,6 +2084,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (prefs.getBoolean(KEY_MONITORING_PAUSED, false) ||
+            prefs.getBoolean("context_handoff_pending", false) ||
             !prefs.getBoolean("heartbeat_enabled", false)) return
         val now = System.currentTimeMillis()
         var dueAt = prefs.getLong("heartbeat_next_due_time", 0L)
