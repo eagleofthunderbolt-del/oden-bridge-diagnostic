@@ -102,18 +102,23 @@ class QuarantinedPayloadStoreTest {
         val store = QuarantinedPayloadStore(prefs)
         assertEquals(QuarantineArchiveResult.STORED, store.archive(identity.requestId, result))
         assertTrue(store.markExported(identity.requestId))
+        val unknown = ledger.snapshot(identity.requestId)!!
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.acknowledgeUnknown(identity.requestId, unknown.identityDigest, 6L)
+        )
         assertTrue(store.deleteAfterExport(identity.requestId))
         assertNull(store.read(identity.requestId))
 
         assertEquals(
             LedgerAdmission.ALREADY_EXISTS,
-            ledger.reserveOperation(identity, 6L)
+            ledger.reserveOperation(identity, 7L)
         )
         assertFalse(ledger.canResumeStagedAttempt(
             identity.requestId, identity.digestHex(), 1, result
         ))
         assertEquals(
-            OperationRootState.QUARANTINED_UNKNOWN,
+            OperationRootState.UNKNOWN_ACKNOWLEDGED,
             ledger.snapshot(identity.requestId)?.rootState
         )
         ledger.close()
