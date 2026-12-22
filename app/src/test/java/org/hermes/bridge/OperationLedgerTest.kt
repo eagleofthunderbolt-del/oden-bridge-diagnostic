@@ -554,15 +554,32 @@ class OperationLedgerTest {
     @Test
     fun updaterPostInstallChildHasIndependentPermanentLifecycle() {
         val ledger = newLedger("ledger_updater_child.db")
+        val parent = identity("update-child", "UPDATE_SELF")
+        val parentResult = "ODIN_RESULT id=update-child tool=UPDATE_SELF"
+        assertEquals(LedgerAdmission.CREATED, ledger.reserveOperation(parent, 1L))
+        assertEquals(LedgerTransition.APPLIED, ledger.stageInitialAttempt(parent, parentResult, 2L))
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.beginDispatch(parent.requestId, parent.digestHex(), 1, parentResult, 3L)
+        )
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markVerified(parent.requestId, 1, parentResult, 4L)
+        )
         val child = OperationIdentity(
             requestId = "update-child_post",
             origin = OperationOrigin.UPDATER,
             operationType = "UPDATE_REPORT",
             toolName = "UPDATE_SELF_POST",
-            semanticReference = "parent:update-child"
+            semanticReference = "parent:update-child:" + parent.digestHex()
         )
         val result = "ODIN_RESULT id=update-child_post tool=UPDATE_SELF_POST"
-        assertEquals(LedgerAdmission.CREATED, ledger.reserveOperation(child, 10L))
+        assertEquals(
+            LedgerAdmission.CREATED,
+            ledger.reserveUpdaterChildOperation(
+                child, parent.requestId, parent.digestHex(), 10L
+            )
+        )
         assertEquals(LedgerTransition.APPLIED, ledger.stageInitialAttempt(child, result, 11L))
         assertEquals(
             LedgerTransition.APPLIED,
@@ -575,6 +592,26 @@ class OperationLedgerTest {
         assertEquals(
             OperationRootState.VERIFIED_TERMINAL,
             ledger.snapshot(child.requestId)?.rootState
+        )
+    }
+
+    @Test
+    fun updaterPostInstallChildIsRejectedUntilParentIsVerified() {
+        val ledger = newLedger("ledger_updater_child_parent_gate.db")
+        val parent = identity("update-parent-not-ready", "UPDATE_SELF")
+        val child = OperationIdentity(
+            requestId = "update-parent-not-ready_post",
+            origin = OperationOrigin.UPDATER,
+            operationType = "UPDATE_REPORT",
+            toolName = "UPDATE_SELF_POST",
+            semanticReference = "parent:update-parent-not-ready:" + parent.digestHex()
+        )
+        assertEquals(LedgerAdmission.CREATED, ledger.reserveOperation(parent, 10L))
+        assertEquals(
+            LedgerAdmission.PARENT_NOT_VERIFIED,
+            ledger.reserveUpdaterChildOperation(
+                child, parent.requestId, parent.digestHex(), 11L
+            )
         )
     }
 
