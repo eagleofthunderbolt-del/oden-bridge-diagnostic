@@ -1533,8 +1533,16 @@ class ChatGptAccessibilityService : AccessibilityService() {
         // a generic continuation job so the new chat still receives resume-odin.
         if (prefs.getString("pending_action_stage", "") != "WAITING_NEW_CHAT") {
             if (prefs.getString("pending_action_id", null) != null) return
-            val requestId = "resume-odin-" + System.currentTimeMillis()
             val snapshot = prefs.getString("context_handoff_snapshot", "").orEmpty()
+            val existingContextRequestId = prefs.getString("context_handoff_request_id", null)
+            val requestId = existingContextRequestId ?: ("resume-odin-" + System.currentTimeMillis())
+            if (existingContextRequestId == null &&
+                !prefs.edit().putString("context_handoff_request_id", requestId).commit()
+            ) {
+                recordEvent(System.currentTimeMillis(), "CONTEXT_RESUME_BLOCKED", CHATGPT_PACKAGE,
+                    "reason=CONTEXT_REQUEST_ID_COMMIT_FAILED")
+                return
+            }
             val continuation = buildString {
                 append("resume-odin\n\n")
                 append("The previous ChatGPT conversation reached its context limit. Continue the user's active task using this partial snapshot of the visible conversation. Older messages may be missing.\n\n")
@@ -1552,6 +1560,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 .putString("pending_action_result", continuation)
                 .putString("pending_action_tool", "CONTEXT_RESUME")
                 .putString("pending_action_semantic_reference", identity.semanticReference)
+                .putString("context_handoff_request_id", requestId)
                 .putString("pending_action_stage", "WAITING_NEW_CHAT")
                 .putLong("pending_action_detected_time", System.currentTimeMillis())
                 .commit()
@@ -2416,7 +2425,8 @@ class ChatGptAccessibilityService : AccessibilityService() {
             .putBoolean("context_handoff_pending", false)
             .putBoolean("context_handoff_action_clicked", false)
             .putBoolean("context_continue_clicked", false)
-            .remove("context_handoff_click_time").apply()
+            .remove("context_handoff_click_time")
+            .remove("context_handoff_request_id").apply()
     }
 
     private fun dispatchTap(bounds: Rect): Boolean {
