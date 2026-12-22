@@ -10,6 +10,7 @@ internal enum class LedgerAdmission {
     CREATED,
     ALREADY_EXISTS,
     IDENTITY_CONFLICT,
+    PARENT_NOT_VERIFIED,
     LEGACY_BLOCKED,
     CAPACITY_EXHAUSTED,
     MIGRATION_BLOCKED,
@@ -394,6 +395,51 @@ internal class OperationLedger(
         } finally {
             if (db.inTransaction()) db.endTransaction()
         }
+    }
+
+    @Synchronized
+    fun reserveUpdaterChildOperation(
+        identity: OperationIdentity,
+        parentRequestId: String,
+        parentIdentityDigest: String,
+        now: Long
+    ): LedgerAdmission {
+        if (identity.origin != OperationOrigin.UPDATER ||
+            identity.operationType != "UPDATE_REPORT" ||
+            identity.toolName != "UPDATE_SELF_POST" ||
+            identity.semanticReference != "parent:$parentRequestId:$parentIdentityDigest"
+        ) return LedgerAdmission.IDENTITY_CONFLICT
+        val db = try {
+            readableDatabase
+        } catch (_: Exception) {
+            return LedgerAdmission.STORAGE_ERROR
+        }
+        val parent = try {
+            db.query(
+                TABLE_OPERATIONS,
+                arrayOf("identity_digest", "state", "origin", "operation_type", "tool_name"),
+                "request_id=?",
+                arrayOf(parentRequestId),
+                null, null, null
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null else listOf(
+                    cursor.getString(0), cursor.getString(1),
+                    cursor.getString(2), cursor.getString(3), cursor.getString(4)
+                )
+            }
+        } catch (_: Exception) {
+            return LedgerAdmission.STORAGE_ERROR
+        } ?: return LedgerAdmission.PARENT_NOT_VERIFIED
+        if (parent[0] != parentIdentityDigest ||
+            parent[1] != OperationRootState.VERIFIED_TERMINAL.name ||
+            parent[2] != OperationOrigin.MARKER.wireValue ||
+            parent[3] != "MARKER_ACTION" ||
+            parent[4] != "UPDATE_SELF"
+        ) return LedgerAdmission.PARENT_NOT_VERIFIED
+
+        // VERIFIED_TERMINAL is immutable, so the parent cannot regress between
+        // this read and the child reservation transaction.
+        return reserveOperation(identity, now)
     }
 
     @Synchronized
