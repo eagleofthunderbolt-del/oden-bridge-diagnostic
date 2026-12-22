@@ -262,6 +262,7 @@ object UpdateManager {
         val report = "ODIN_RESULT id=$reportId tool=UPDATE_SELF_POST\n$message"
         prefs.edit()
             .putString("updater_post_update_report_id", reportId)
+            .putString("updater_post_update_parent_id", baseId)
             .putString("updater_post_update_report_text", report)
             .putBoolean("updater_post_update_report_pending", true)
             .putBoolean("updater_post_update_report_queued_once", true)
