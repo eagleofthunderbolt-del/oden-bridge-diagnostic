@@ -30,6 +30,12 @@ internal fun isCapturedPendingSendCurrent(
         currentResult == capturedResult &&
         isPendingSendStageClickEligible(currentStage)
 
+/** A byte-identical result from a replacement attempt is not the captured attempt. */
+internal fun isCapturedAttemptGenerationCurrent(
+    capturedGeneration: Int,
+    currentGeneration: Int?
+): Boolean = currentGeneration == capturedGeneration
+
 /**
  * Legacy SharedPreferences fields cannot prove that an attempt stayed before the
  * dispatch boundary. Confirmation remains disabled until the durable ledger owns
