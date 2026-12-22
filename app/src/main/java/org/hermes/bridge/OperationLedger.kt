@@ -605,6 +605,7 @@ internal class OperationLedger(
             }
             db.insertOrThrow(TABLE_ATTEMPTS, null, next)
             val rootUpdate = ContentValues().apply {
+                put("state", OperationRootState.ACTIVE.name)
                 put("result_digest", newDigest)
                 put("result_bytes", newBytes)
                 put("updated_at", now)
