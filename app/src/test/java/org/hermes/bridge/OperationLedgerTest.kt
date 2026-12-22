@@ -459,6 +459,57 @@ class OperationLedgerTest {
     }
 
     @Test
+    fun reservedRootCanBeStagedAfterRestartWhenPreferenceCommitWonRace() {
+        val name = "ledger_reserved_restart_stage.db"
+        val operation = identity("reserved-restart-1")
+        val result = "ODIN_RESULT id=reserved-restart-1"
+        val first = newLedger(name)
+        assertEquals(LedgerAdmission.CREATED, first.reserveOperation(operation, 10L))
+        first.close()
+
+        val reopened = OperationLedger(context, name)
+        databaseNames += name
+        assertTrue(reopened.bootstrapLegacyState("", "", null, 20L))
+        assertEquals(OperationRootState.RESERVED, reopened.snapshot(operation.requestId)?.rootState)
+        assertEquals(
+            LedgerTransition.APPLIED,
+            reopened.stageInitialAttempt(operation, result, 21L)
+        )
+        assertTrue(reopened.canResumeStagedAttempt(
+            operation.requestId, operation.digestHex(), 1, result
+        ))
+        reopened.close()
+    }
+
+    @Test
+    fun legacyWaitingNewChatCanBindFinalContinuationEnvelopeBeforeFirstStage() {
+        val ledger = newLedgerWithoutBootstrap("ledger_legacy_handoff_final_envelope.db")
+        val original = "ODIN_RESULT id=legacy-handoff tool=DEVICE_TIME"
+        val continuation = "resume-odin\\nODIN_CONTEXT_SNAPSHOT\\nPending result: $original"
+        assertTrue(ledger.bootstrapLegacyState(
+            "",
+            "",
+            LegacyPendingOperation(
+                "legacy-handoff", "DEVICE_TIME", "WAITING_NEW_CHAT", original
+            ),
+            100L
+        ))
+        assertEquals(
+            SendAttemptState.AUTHORIZED_NOT_STAGED,
+            ledger.snapshot("legacy-handoff")?.attemptState
+        )
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.stageLegacyAttempt("legacy-handoff", continuation, 101L)
+        )
+        val snapshot = ledger.snapshot("legacy-handoff")!!
+        assertEquals(SendAttemptState.STAGED_NOT_DISPATCHED, snapshot.attemptState)
+        assertTrue(ledger.canResumeStagedAttempt(
+            "legacy-handoff", snapshot.identityDigest, 1, continuation
+        ))
+    }
+
+    @Test
     fun duplicateQuarantineIdsPersistMigrationBlockedAcrossRestart() {
         val name = "ledger_duplicate_quarantine.db"
         val ledger = newLedgerWithoutBootstrap(name)
