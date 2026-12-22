@@ -107,6 +107,89 @@ class OperationLedgerTest {
     }
 
     @Test
+    fun postUpdateChildRequiresVerifiedUpdateSelfParentAndGetsIndependentRoot() {
+        val ledger = newLedger("ledger_update_child.db")
+        val parent = OperationIdentity(
+            requestId = "update-parent",
+            origin = OperationOrigin.MARKER,
+            operationType = "MARKER_ACTION",
+            toolName = "UPDATE_SELF"
+        )
+        val parentResult = "ODIN_RESULT id=update-parent tool=UPDATE_SELF"
+        assertEquals(LedgerAdmission.CREATED, ledger.reserveOperation(parent, 10L))
+        assertEquals(LedgerTransition.APPLIED, ledger.stageInitialAttempt(parent, parentResult, 11L))
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.beginDispatch(parent.requestId, parent.digestHex(), 1, parentResult, 12L)
+        )
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markVerified(parent.requestId, 1, parentResult, 13L)
+        )
+        val child = OperationIdentity(
+            requestId = "update-parent_post",
+            origin = OperationOrigin.UPDATER,
+            operationType = "UPDATE_REPORT",
+            toolName = "UPDATE_SELF_POST",
+            semanticReference = "parent:" + parent.requestId + ":" + parent.digestHex()
+        )
+        assertEquals(
+            LedgerAdmission.CREATED,
+            ledger.reserveUpdaterChildOperation(
+                child, parent.requestId, parent.digestHex(), 14L
+            )
+        )
+        assertEquals(OperationRootState.RESERVED, ledger.snapshot(child.requestId)?.rootState)
+        assertEquals(
+            LedgerAdmission.ALREADY_EXISTS,
+            ledger.reserveUpdaterChildOperation(
+                child, parent.requestId, parent.digestHex(), 15L
+            )
+        )
+    }
+
+    @Test
+    fun postUpdateChildIsRejectedWhenParentIsUnknownOrDigestDoesNotMatch() {
+        val ledger = newLedger("ledger_update_child_parent_unknown.db")
+        val parent = OperationIdentity(
+            requestId = "update-parent-unknown",
+            origin = OperationOrigin.MARKER,
+            operationType = "MARKER_ACTION",
+            toolName = "UPDATE_SELF"
+        )
+        val parentResult = "ODIN_RESULT id=update-parent-unknown tool=UPDATE_SELF"
+        assertEquals(LedgerAdmission.CREATED, ledger.reserveOperation(parent, 10L))
+        assertEquals(LedgerTransition.APPLIED, ledger.stageInitialAttempt(parent, parentResult, 11L))
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.beginDispatch(parent.requestId, parent.digestHex(), 1, parentResult, 12L)
+        )
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markUnknown(parent.requestId, 1, parentResult, 13L)
+        )
+        val child = OperationIdentity(
+            requestId = "update-parent-unknown_post",
+            origin = OperationOrigin.UPDATER,
+            operationType = "UPDATE_REPORT",
+            toolName = "UPDATE_SELF_POST",
+            semanticReference = "parent:" + parent.requestId + ":" + parent.digestHex()
+        )
+        assertEquals(
+            LedgerAdmission.PARENT_NOT_VERIFIED,
+            ledger.reserveUpdaterChildOperation(
+                child, parent.requestId, parent.digestHex(), 14L
+            )
+        )
+        assertEquals(
+            LedgerAdmission.IDENTITY_CONFLICT,
+            ledger.reserveUpdaterChildOperation(
+                child, parent.requestId, "0".repeat(64), 15L
+            )
+        )
+    }
+
+    @Test
     fun contextContinuationCreatesNewAttemptGenerationWithoutChangingRootIdentity() {
         val ledger = newLedger("ledger_context_generation.db")
         val operation = identity("context-transfer-1")
