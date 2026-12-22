@@ -1373,9 +1373,13 @@ class ChatGptAccessibilityService : AccessibilityService() {
 
     private fun deferPendingSend(id: String, reason: String) {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        if (prefs.getString("pending_action_id", null) != id ||
-            prefs.getString("pending_action_result", null) != result ||
-            !isPendingSendStageClickEligible(prefs.getString("pending_action_stage", "DRAFT_SET"))) {
+        if (!isCapturedPendingSendCurrent(
+                id, result,
+                prefs.getString("pending_action_id", null),
+                prefs.getString("pending_action_result", null),
+                prefs.getString("pending_action_stage", "DRAFT_SET")
+            )
+        ) {
             recordEvent(System.currentTimeMillis(), "ACTION_SEND_ATTEMPT_SKIPPED", CHATGPT_PACKAGE,
                 "id=" + id + " reason=CAPTURED_RESULT_STALE")
             return
@@ -1416,9 +1420,13 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 scheduledPendingSendId = null
             }
             if (!prefs.getBoolean(KEY_MONITORING_PAUSED, false) &&
-                prefs.getString("pending_action_id", null) == id &&
-                prefs.getString("pending_action_result", null) == result &&
-                isPendingSendStageClickEligible(prefs.getString("pending_action_stage", "DRAFT_SET"))) {
+                isCapturedPendingSendCurrent(
+                    id, result,
+                    prefs.getString("pending_action_id", null),
+                    prefs.getString("pending_action_result", null),
+                    prefs.getString("pending_action_stage", "DRAFT_SET")
+                )
+            ) {
                 recordEvent(System.currentTimeMillis(), "ACTION_SEND_CALLBACK_STARTED", CHATGPT_PACKAGE,
                     "id=" + id)
                 attemptPendingSend(id, result)
