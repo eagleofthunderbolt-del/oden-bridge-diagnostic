@@ -7,6 +7,26 @@ import org.junit.Test
 
 class PendingActionRecoveryTest {
     @Test
+    fun queuedSendCannotUseReplacedResultOrChangedStage() {
+        assertTrue(isCapturedPendingSendCurrent(
+            "root-1", "payload-A", "root-1", "payload-A", "DRAFT_SET"
+        ))
+        assertFalse(isCapturedPendingSendCurrent(
+            "root-1", "payload-A", "root-1", "payload-B", "DRAFT_SET"
+        ))
+        assertFalse(isCapturedPendingSendCurrent(
+            "root-1", "payload-A", "root-1", "payload-A", "SEND_ATTEMPTED"
+        ))
+        assertFalse(isCapturedPendingSendCurrent(
+            "root-1", "payload-A", "root-2", "payload-A", "DRAFT_SET"
+        ))
+        // Byte-identical payloads are still only valid for the captured root/stage tuple.
+        assertTrue(isCapturedPendingSendCurrent(
+            "root-1", "payload-A", "root-1", "payload-A", "DRAFT_SET"
+        ))
+    }
+
+    @Test
     fun onlyPreDispatchDraftStageCanEnterSendScheduler() {
         assertTrue(isPendingSendStageClickEligible("DRAFT_SET"))
         assertFalse(isPendingSendStageClickEligible("SEND_ATTEMPTED"))
