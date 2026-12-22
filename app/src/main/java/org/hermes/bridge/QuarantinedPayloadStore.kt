@@ -58,15 +58,20 @@ internal class QuarantinedPayloadStore(
             val key = payloadKey(requestId)
             val existing = preferences.getString(key, null)
             if (existing != null) {
+                if (requestId !in ids || existing != result) {
+                    return QuarantineArchiveResult.IDENTITY_CONFLICT
+                }
                 val storedDigest = preferences.getString(digestKey(requestId), null)
                 val storedBytes = preferences.getInt(byteLengthKey(requestId), -1)
-                return if (requestId in ids && existing == result &&
-                    storedDigest == expectedDigest && storedBytes == expectedByteLength
-                ) {
-                    QuarantineArchiveResult.ALREADY_STORED
-                } else {
-                    QuarantineArchiveResult.IDENTITY_CONFLICT
+                if (storedDigest != expectedDigest || storedBytes != expectedByteLength) {
+                    val rebound = preferences.edit()
+                        .putString(digestKey(requestId), expectedDigest)
+                        .putInt(byteLengthKey(requestId), expectedByteLength)
+                        .commit()
+                    return if (rebound) QuarantineArchiveResult.ALREADY_STORED
+                    else QuarantineArchiveResult.STORAGE_ERROR
                 }
+                return QuarantineArchiveResult.ALREADY_STORED
             }
             if (requestId in ids) return QuarantineArchiveResult.STORAGE_ERROR
 
@@ -144,9 +149,7 @@ internal class QuarantinedPayloadStore(
     fun markExported(requestId: String): Boolean {
         if (!REQUEST_ID_PATTERN.matches(requestId)) return false
         return try {
-            if (requestId !in storedIds() || preferences.getString(payloadKey(requestId), null) == null) {
-                return false
-            }
+            if (!payloadIntegrityValid(requestId)) return false
             preferences.edit().putBoolean(exportedKey(requestId), true).commit()
         } catch (_: Exception) {
             false
@@ -157,8 +160,7 @@ internal class QuarantinedPayloadStore(
     fun markAcknowledged(requestId: String): Boolean {
         if (!REQUEST_ID_PATTERN.matches(requestId)) return false
         return try {
-            if (requestId !in storedIds() ||
-                preferences.getString(payloadKey(requestId), null) == null ||
+            if (!payloadIntegrityValid(requestId) ||
                 !preferences.getBoolean(exportedKey(requestId), false)
             ) return false
             preferences.edit().putBoolean(acknowledgedKey(requestId), true).commit()
@@ -176,7 +178,7 @@ internal class QuarantinedPayloadStore(
         if (!REQUEST_ID_PATTERN.matches(requestId)) return false
         return try {
             val ids = storedIds()
-            if (requestId !in ids || preferences.getString(payloadKey(requestId), null) == null ||
+            if (requestId !in ids || !payloadIntegrityValid(requestId) ||
                 !preferences.getBoolean(exportedKey(requestId), false) ||
                 !preferences.getBoolean(acknowledgedKey(requestId), false)
             ) {
@@ -232,6 +234,8 @@ internal class QuarantinedPayloadStore(
             val updatedIds = ids.toMutableSet().apply { remove(requestId) }
             preferences.edit()
                 .remove(payloadKey(requestId))
+                .remove(digestKey(requestId))
+                .remove(byteLengthKey(requestId))
                 .remove(exportedKey(requestId))
                 .remove(acknowledgedKey(requestId))
                 .putStringSet(KEY_IDS, updatedIds)
@@ -251,6 +255,13 @@ internal class QuarantinedPayloadStore(
         total
     } catch (_: Exception) {
         0
+    }
+
+    private fun payloadIntegrityValid(requestId: String): Boolean {
+        if (requestId !in storedIds()) return false
+        val payload = preferences.getString(payloadKey(requestId), null) ?: return false
+        return preferences.getString(digestKey(requestId), null) == sha256Utf8Hex(payload) &&
+            preferences.getInt(byteLengthKey(requestId), -1) == payload.toByteArray(Charsets.UTF_8).size
     }
 
     private fun storedIds(): Set<String> {
