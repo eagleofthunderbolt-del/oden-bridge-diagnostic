@@ -732,6 +732,33 @@ class ChatGptAccessibilityService : AccessibilityService() {
         )
     }
 
+    private fun retryQuarantinedPayloadArchive() {
+        if (!operationLedgerReady) return
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        if (prefs.getString("pending_action_stage", null) != "QUARANTINED_UNKNOWN") return
+        val requestId = prefs.getString("pending_action_id", null) ?: return
+        val result = prefs.getString("pending_action_result", null) ?: return
+        val snapshot = operationLedger?.snapshot(requestId) ?: return
+        if (snapshot.rootState != OperationRootState.QUARANTINED_UNKNOWN) return
+        val archive = QuarantinedPayloadStore(prefs).archive(requestId, result)
+        if (archive == QuarantineArchiveResult.STORED ||
+            archive == QuarantineArchiveResult.ALREADY_STORED
+        ) {
+            clearPendingAction()
+            recordEvent(System.currentTimeMillis(), "ACTION_QUARANTINE_ARCHIVED", CHATGPT_PACKAGE,
+                "id=" + requestId + " archive=" + archive.name + " active_slot_released=true")
+        } else {
+            val now = System.currentTimeMillis()
+            val lastLog = prefs.getLong("quarantine_archive_blocked_log_time", 0L)
+            if (now - lastLog >= 60_000L) {
+                prefs.edit().putLong("quarantine_archive_blocked_log_time", now).apply()
+                recordEvent(now, "ACTION_QUARANTINE_ARCHIVE_BLOCKED", CHATGPT_PACKAGE,
+                    "id=" + requestId + " archive=" + archive.name +
+                        " exact_result_retained_in_active_slot=true")
+            }
+        }
+    }
+
     private fun completeLedgerPending(
         requestId: String,
         result: String,
