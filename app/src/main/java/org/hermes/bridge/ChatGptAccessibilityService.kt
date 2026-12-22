@@ -26,6 +26,8 @@ import java.util.Locale
 
 class ChatGptAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var operationLedgerReady = false
+    private var operationLedger: OperationLedger? = null
     private var scheduledPendingSendId: String? = null
     private var pendingSendRunnable: Runnable? = null
     private var scheduledPendingVerificationId: String? = null
@@ -64,6 +66,63 @@ class ChatGptAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        operationLedgerReady = false
+        val ledger = try {
+            OperationLedger(applicationContext)
+        } catch (error: Exception) {
+            recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                "reason=DATABASE_OPEN_FAILED type=" + error.javaClass.simpleName)
+            return
+        }
+        val pendingId = prefs.getString("pending_action_id", null)
+        val pendingResult = prefs.getString("pending_action_result", null)
+        val pendingTool = prefs.getString("pending_action_tool", null)
+        val pendingStage = prefs.getString("pending_action_stage", null)
+        val processedIds = prefs.getString("processed_action_ids", "").orEmpty()
+        val protectedIds = setOfNotNull(
+            pendingId,
+            prefs.getString("updater_request_id", null),
+            prefs.getString("updater_initial_report_id", null),
+            prefs.getString("updater_post_update_report_id", null)
+        )
+        val legacyPending = if (!pendingId.isNullOrBlank() && !pendingResult.isNullOrBlank() &&
+            !pendingTool.isNullOrBlank() && !pendingStage.isNullOrBlank()
+        ) {
+            LegacyPendingOperation(pendingId, pendingTool, pendingStage, pendingResult)
+        } else if (pendingId != null || pendingResult != null || pendingTool != null || pendingStage != null) {
+            recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                "reason=INCOMPLETE_LEGACY_PENDING_RECORD")
+            ledger.close()
+            return
+        } else null
+        val bootstrapped = ledger.bootstrapLegacyState(
+            prefs.getString("quarantined_pending_actions", "").orEmpty(),
+            processedIds,
+            legacyPending,
+            System.currentTimeMillis(),
+            protectedProcessedIds = protectedIds
+        )
+        if (!bootstrapped) {
+            recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                "reason=LEGACY_MIGRATION_OR_DATABASE_FAILURE")
+            ledger.close()
+            return
+        }
+        if (legacyPending != null && legacyPending.stage != "WAITING_NEW_CHAT" &&
+            legacyPending.stage != "SEND_ATTEMPTED"
+        ) {
+            val staged = ledger.stageLegacyAttempt(
+                legacyPending.requestId, legacyPending.result, System.currentTimeMillis()
+            )
+            if (staged != LedgerTransition.APPLIED && staged != LedgerTransition.ALREADY_APPLIED) {
+                recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                    "reason=LEGACY_PENDING_STAGE_FAILED state=" + staged.name)
+                ledger.close()
+                return
+            }
+        }
+        operationLedger = ledger
+        operationLedgerReady = true
         if (!heartbeatSettingReceiverRegistered) {
             registerReceiver(heartbeatSettingReceiver, IntentFilter(ACTION_HEARTBEAT_SETTING_CHANGED))
             heartbeatSettingReceiverRegistered = true
@@ -137,7 +196,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
     private var pendingAccessibilityRunnable: Runnable? = null
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null) return
+        if (!operationLedgerReady || event == null) return
         val eventPackage = event.packageName?.toString().orEmpty()
         if (eventPackage != CHATGPT_PACKAGE) {
             // Other apps are deliberately ignored. Do not query the active window or
@@ -161,6 +220,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
 
         val task = Runnable {
             pendingAccessibilityRunnable = null
+            if (!operationLedgerReady) return@Runnable
             val packageName = pendingAccessibilityPackage
             val eventType = pendingAccessibilityType
             val batchCount = pendingAccessibilityCount
@@ -176,6 +236,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         eventType: Int,
         eventBatchCount: Int
     ) {
+        if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         // Pausing stops all diagnostic processing and event-history collection.
         if (prefs.getBoolean(KEY_MONITORING_PAUSED, false)) return
@@ -1600,6 +1661,9 @@ class ChatGptAccessibilityService : AccessibilityService() {
         pendingSendRunnable?.let(mainHandler::removeCallbacks)
         pendingVerificationRunnable?.let(mainHandler::removeCallbacks)
         heartbeatRunnable?.let(mainHandler::removeCallbacks)
+        operationLedgerReady = false
+        operationLedger?.close()
+        operationLedger = null
         if (heartbeatSettingReceiverRegistered) {
             unregisterReceiver(heartbeatSettingReceiver)
             heartbeatSettingReceiverRegistered = false
