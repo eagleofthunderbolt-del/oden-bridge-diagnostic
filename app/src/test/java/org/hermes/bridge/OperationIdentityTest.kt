@@ -1,0 +1,84 @@
+package org.hermes.bridge
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OperationIdentityTest {
+    private fun marker(
+        requestId: String = "request-1",
+        targetId: String? = "pending-1"
+    ) = OperationIdentity(
+        requestId = requestId,
+        origin = OperationOrigin.MARKER,
+        operationType = "MARKER_ACTION",
+        toolName = "DEVICE_TIME",
+        targetId = targetId
+    )
+
+    @Test
+    fun digestIsStableSha256Hex() {
+        val digest = marker().digestHex()
+        assertEquals(64, digest.length)
+        assertTrue(digest.all { it in '0'..'9' || it in 'a'..'f' })
+        assertEquals(digest, marker().digestHex())
+    }
+
+    @Test
+    fun requestIdIsPrimaryKeyAndExcludedFromSemanticDigest() {
+        assertEquals(
+            marker(requestId = "request-1").digestHex(),
+            marker(requestId = "request-2").digestHex()
+        )
+    }
+
+    @Test
+    fun nullableTargetIsDistinctFromEmptyTarget() {
+        assertNotEquals(marker(targetId = null).digestHex(), marker(targetId = "").digestHex())
+    }
+
+    @Test
+    fun semanticIdentityChangesDigest() {
+        val baseline = marker().digestHex()
+        assertNotEquals(baseline, marker(targetId = "pending-2").digestHex())
+        assertNotEquals(
+            baseline,
+            marker().copy(toolName = "DEVICE_STATUS").digestHex()
+        )
+        assertNotEquals(
+            baseline,
+            marker().copy(operationType = "CONTEXT_RESUME").digestHex()
+        )
+        assertNotEquals(
+            baseline,
+            marker().copy(origin = OperationOrigin.CONTEXT_HANDOFF).digestHex()
+        )
+        assertNotEquals(
+            baseline,
+            marker().copy(semanticReference = "generation-2:snapshot-sha256").digestHex()
+        )
+    }
+
+    @Test
+    fun schemaVersionChangesDigest() {
+        assertNotEquals(
+            marker().digestHex(),
+            marker().copy(schemaVersion = 2).digestHex()
+        )
+    }
+
+    @Test
+    fun invalidRequestIdAndIncompleteIdentityAreRejected() {
+        assertThrows(IllegalArgumentException::class.java) {
+            marker(requestId = "bad request id")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            marker().copy(operationType = " ")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            marker().copy(schemaVersion = 0)
+        }
+    }
+}
