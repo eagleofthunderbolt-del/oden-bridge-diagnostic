@@ -554,7 +554,14 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val transition = when {
             snapshot.identityDigest == "LEGACY_UNVERIFIED" &&
                 snapshot.attemptState == SendAttemptState.AUTHORIZED_NOT_STAGED -> {
-                ledger.stageLegacyAttempt(requestId, result, now)
+                if (ledger.matchesSavedResult(requestId, result)) {
+                    ledger.stageLegacyAttempt(requestId, result, now)
+                } else {
+                    val generation = snapshot.attemptGeneration ?: return false
+                    ledger.stageContinuationAttempt(
+                        requestId, snapshot.identityDigest, generation, result, now
+                    ).first
+                }
             }
             snapshot.attemptGeneration != null -> {
                 ledger.stageContinuationAttempt(
