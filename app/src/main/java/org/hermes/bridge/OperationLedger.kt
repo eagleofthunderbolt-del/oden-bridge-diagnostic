@@ -441,8 +441,8 @@ internal class OperationLedger(
             return LedgerAdmission.STORAGE_ERROR
         } ?: return LedgerAdmission.PARENT_NOT_VERIFIED
         if (parent[0] != parentIdentityDigest ||
-            parent[1] != OperationRootState.VERIFIED_TERMINAL.name &&
-                parent[1] != OperationRootState.USER_ATTESTED_DELIVERY.name ||
+            (parent[1] != OperationRootState.VERIFIED_TERMINAL.name &&
+                parent[1] != OperationRootState.USER_ATTESTED_DELIVERY.name) ||
             parent[2] != OperationOrigin.MARKER.wireValue ||
             parent[3] != "MARKER_ACTION" ||
             parent[4] != "UPDATE_SELF"
