@@ -244,10 +244,17 @@ class MainActivity : Activity() {
             .setTitle("Uncertain send: $requestId")
             .setMessage(result)
             .setPositiveButton("Copy result") { _, _ ->
-                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("Odin uncertain result", result))
-                if (archived) store.markExported(requestId)
-                Toast.makeText(this, "Exact result copied. It was not resent.", Toast.LENGTH_LONG).show()
+                val copied = runCatching {
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Odin uncertain result", result))
+                }.isSuccess
+                if (!copied) {
+                    Toast.makeText(this, "Could not copy the exact result. The archived copy was kept.", Toast.LENGTH_LONG).show()
+                } else if (archived && !store.markExported(requestId)) {
+                    Toast.makeText(this, "Result copied, but export could not be recorded. Deletion remains disabled.", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this, "Exact result copied. It was not resent.", Toast.LENGTH_LONG).show()
+                }
                 refreshDiagnostics()
             }
             .setNegativeButton("Close", null)
