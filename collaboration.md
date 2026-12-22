@@ -389,3 +389,10 @@ Build the device-side tool layer as a small typed registry around the existing s
 
 
 - Added SQLite trigger-injection coverage for updater child insert failure: the operation must return STORAGE_ERROR, leave no child row, and preserve the terminal USER_ATTESTED_DELIVERY parent. Test commit: `a11f3cf4f48917f249a9a90038b6f52b6a09e9da`. Not yet executed by CI.
+
+
+
+### User-attestation deadline and callback phase hardening
+- The dedicated `USER_ATTESTED_DELIVERY` phase token is now reserved against generic updater callback insertion, preventing a callback from pre-empting the durable attestation event in the shared event table.
+- User attestation is valid only before the original dispatch uncertainty TTL, not a fresh TTL starting when visibility is detected. MainActivity checks the same submitted-at timestamp both when opening the dialog and immediately before the SQLite terminal transaction. The button is enabled from authoritative ledger state and the deadline, not only from a potentially stale preference flag.
+- If the original submit timestamp is missing, the service fails closed to UNKNOWN rather than granting an indefinite attestation window. The service timeout watchdog remains driven by the durable AWAITING_USER_CONFIRMATION attempt state even if the preference projection commit fails.
