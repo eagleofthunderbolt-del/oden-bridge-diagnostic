@@ -218,9 +218,16 @@ class MainActivity : Activity() {
             labels.add(0, activeId + " · active recovery copy · not archived yet")
         }
         if (labels.isEmpty()) {
+            val integrityError = store.hasIntegrityError()
             AlertDialog.Builder(this)
-                .setTitle("No uncertain results")
-                .setMessage("There are no quarantined result payloads waiting for review.")
+                .setTitle(if (integrityError) "Quarantine archive integrity issue" else "No uncertain results")
+                .setMessage(
+                    if (integrityError) {
+                        "The quarantine archive index is malformed or has missing payload bytes. No result was displayed or deleted. The active pending copy, if present, must be verified against the permanent ledger before repair."
+                    } else {
+                        "There are no quarantined result payloads waiting for review."
+                    }
+                )
                 .setPositiveButton("Close", null)
                 .show()
             return
