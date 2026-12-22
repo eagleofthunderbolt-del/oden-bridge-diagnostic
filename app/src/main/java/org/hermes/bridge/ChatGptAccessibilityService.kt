@@ -1572,15 +1572,9 @@ class ChatGptAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (!stagePendingLedgerForSend(id, tool, continuationDraft, prefs)) {
-            recordEvent(System.currentTimeMillis(), "CONTEXT_HANDOFF_BLOCKED", CHATGPT_PACKAGE,
-                "id=" + id + " reason=LEDGER_STAGE_OR_BINDING_FAILED")
-            return
-        }
         val stagedPreferences = prefs.edit()
             .putString("pending_action_result", continuationDraft)
-            .putString("pending_action_stage",
-                if (existingDraft.isNotBlank()) "DRAFT_SET" else "SETTING_DRAFT")
+            .putString("pending_action_stage", "SETTING_DRAFT")
             .putBoolean("context_handoff_pending", false)
             .remove("context_handoff_snapshot")
             .remove("context_handoff_old_action_id")
@@ -1590,7 +1584,14 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 "id=" + id + " reason=PENDING_ENVELOPE_COMMIT_FAILED")
             return
         }
+        if (!stagePendingLedgerForSend(id, tool, continuationDraft, prefs)) {
+            recordEvent(System.currentTimeMillis(), "CONTEXT_HANDOFF_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + id + " reason=LEDGER_STAGE_OR_BINDING_FAILED")
+            return
+        }
         if (existingDraft.isNotBlank()) {
+            val draftBound = prefs.edit().putString("pending_action_stage", "DRAFT_SET").commit()
+            if (!draftBound) return
             recordEvent(System.currentTimeMillis(), "CONTEXT_HANDOFF_DRAFT_RECOVERED", CHATGPT_PACKAGE,
                 "id=" + id + " existing_draft_matches_saved_continuation=true")
             return
