@@ -1244,6 +1244,30 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val result = prefs.getString("pending_action_result", null) ?: return
         val stage = prefs.getString("pending_action_stage", "") ?: ""
         val submittedAt = prefs.getLong("pending_action_submit_time", 0L)
+        val currentAttempt = operationLedger?.snapshot(requestId)
+        if (currentAttempt?.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION) {
+            val now = System.currentTimeMillis()
+            val elapsed = if (submittedAt > 0L) (now - submittedAt).coerceAtLeast(0L) else 0L
+            if (elapsed >= UNCERTAIN_ACTION_TTL_MS) {
+                val markedUncertain = prefs.edit()
+                    .putString("pending_action_verification_state", "UNCERTAIN")
+                    .commit()
+                if (markedUncertain) {
+                    quarantineUncertainPendingAction(
+                        requestId,
+                        prefs.getString("pending_action_tool", "DEVICE_TIME") ?: "DEVICE_TIME",
+                        stage,
+                        submittedAt,
+                        now
+                    )
+                }
+            } else {
+                schedulePendingVerification(
+                    requestId, (UNCERTAIN_ACTION_TTL_MS - elapsed).coerceAtLeast(1000L)
+                )
+            }
+            return
+        }
 
         val composerRoot = findChatGptRoot() ?: return
         if (composerRoot.packageName?.toString() != CHATGPT_PACKAGE) {
