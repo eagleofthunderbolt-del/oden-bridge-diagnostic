@@ -1606,9 +1606,13 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 return
             }
             val parent = operationLedger?.snapshot(parentId)
-            if (parent == null || parent.rootState != OperationRootState.VERIFIED_TERMINAL) {
+            if (parent == null || parent.rootState !in setOf(
+                    OperationRootState.VERIFIED_TERMINAL,
+                    OperationRootState.USER_ATTESTED_DELIVERY
+                )
+            ) {
                 recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_BLOCKED", CHATGPT_PACKAGE,
-                    "id=" + requestId + " reason=PARENT_UPDATE_NOT_VERIFIED parent_id=" + parentId)
+                    "id=" + requestId + " reason=PARENT_UPDATE_NOT_TERMINAL parent_id=" + parentId)
                 return
             }
             updaterPostReportOperationIdentity(requestId, parentId, parent.identityDigest)
