@@ -15,7 +15,8 @@ internal enum class OperationOrigin(val wireValue: String) {
     MARKER("marker"),
     HEARTBEAT("heartbeat"),
     UPDATER("updater"),
-    CONTEXT_HANDOFF("context_handoff")
+    CONTEXT_HANDOFF("context_handoff"),
+    UPDATER("updater")
 }
 
 /**
@@ -63,6 +64,9 @@ internal data class OperationIdentity(
             OperationOrigin.CONTEXT_HANDOFF ->
                 operationType == "CONTEXT_RESUME" && toolName == "CONTEXT_RESUME" &&
                     targetId == null && !semanticReference.isNullOrBlank()
+            OperationOrigin.UPDATER ->
+                operationType == "UPDATE_REPORT" && toolName == "UPDATE_SELF_POST" &&
+                    targetId == null && semanticReference?.matches(UPDATER_PARENT_PATTERN) == true
         }
         require(validPair) { "Operation origin/type/tool pairing is not registered" }
     }
@@ -91,6 +95,7 @@ internal data class OperationIdentity(
         val REQUEST_ID_PATTERN = Regex("[A-Za-z0-9_-]{1,64}")
         val STABLE_TOKEN_PATTERN = Regex("[A-Z0-9_]{1,40}")
         val HEARTBEAT_REFERENCE_PATTERN = Regex("due-slot:[0-9]{1,20}")
+        val UPDATER_PARENT_PATTERN = Regex("parent:[A-Za-z0-9_-]{1,64}:[a-f0-9]{64}")
         val UPDATER_PARENT_PATTERN = Regex("parent:[A-Za-z0-9_-]{1,64}")
         val DOMAIN_SEPARATOR = "ODIN_OPERATION_IDENTITY".toByteArray(Charsets.US_ASCII)
     }
