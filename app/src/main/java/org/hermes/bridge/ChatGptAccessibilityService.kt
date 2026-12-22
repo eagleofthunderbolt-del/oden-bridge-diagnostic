@@ -2883,10 +2883,11 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 "id=" + requestId + " reason=DURABLE_UNKNOWN_COMMIT_FAILED active_slot_retained=true")
             return
         }
-        val unknownSnapshot = operationLedger?.snapshot(requestId)
+        val ledger = operationLedger ?: return
+        val unknownSnapshot = ledger.snapshot(requestId)
         val archiveDigest = unknownSnapshot?.resultDigest
         if (unknownSnapshot?.rootState != OperationRootState.QUARANTINED_UNKNOWN ||
-            archiveDigest == null || !operationLedger!!.matchesSavedResult(requestId, result)
+            archiveDigest == null || !ledger.matchesSavedResult(requestId, result)
         ) {
             recordEvent(quarantinedAt, "ACTION_QUARANTINE_BLOCKED", CHATGPT_PACKAGE,
                 "id=" + requestId + " reason=UNKNOWN_LEDGER_RESULT_BINDING_FAILED active_slot_retained=true")
