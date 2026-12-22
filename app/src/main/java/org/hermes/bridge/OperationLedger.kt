@@ -1185,7 +1185,10 @@ internal class OperationLedger(
                 return LedgerTransition.ALREADY_APPLIED
             }
             if (root.state != OperationRootState.ACTIVE) return LedgerTransition.REJECTED
-            if (attempt.state != SendAttemptState.DISPATCH_INTENT ||
+            val allowedAttemptSource = attempt.state == SendAttemptState.DISPATCH_INTENT ||
+                (attemptState == SendAttemptState.UNKNOWN &&
+                    attempt.state == SendAttemptState.AWAITING_USER_CONFIRMATION)
+            if (!allowedAttemptSource ||
                 attempt.resultDigest != digest ||
                 attempt.resultBytes != resultBytes
             ) {
@@ -1198,7 +1201,7 @@ internal class OperationLedger(
             db.update(
                 TABLE_ATTEMPTS, attemptValues,
                 "request_id=? AND generation=? AND state=? AND result_digest=?",
-                arrayOf(requestId, generation.toString(), SendAttemptState.DISPATCH_INTENT.name, digest)
+                arrayOf(requestId, generation.toString(), attempt.state.name, digest)
             )
             val rootValues = ContentValues().apply {
                 put("state", rootState.name)
