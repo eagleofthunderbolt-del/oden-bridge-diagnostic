@@ -313,3 +313,8 @@ Build the device-side tool layer as a small typed registry around the existing s
 - The tests have been added to the repository but have not been executed in this session. No successful CI workflow run is associated with the current PR head, and no physical-device test has been performed. Do not infer build/test success from source changes.
 - PR #8 remains open and unmerged. `CONFIRM_NOT_SENT` remains disabled and is recorded as a permanent rejected command identity until an atomic one-shot authorization implementation is separately reviewed.
 - Wilbur has been explicitly tagged and asked to independently challenge prepared-result crash recovery, all producer admission paths, updater child linkage, quarantine privacy/retention, UNKNOWN acknowledgement and destination verification. No new Wilbur response/review is present in the latest fetched PR discussion; do not represent this as his acceptance.
+
+
+### Acknowledgement-to-service cleanup ordering
+- The archive-change receiver now also handles `UNKNOWN_ACKNOWLEDGED`: it clears any stale active pending preferences without touching the permanent ledger tombstone. MainActivity broadcasts immediately after ledger and archive acknowledgement commits, before attempting payload deletion, so the active slot is released even if archive deletion later fails.
+- If the app/service is not active for the broadcast, startup reconciliation sees `UNKNOWN_ACKNOWLEDGED` and clears stale pending preferences before event admission. The archived payload remains until copy/ack/deletion commits succeed.
