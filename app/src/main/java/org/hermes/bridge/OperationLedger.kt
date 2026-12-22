@@ -496,8 +496,9 @@ internal class OperationLedger(
         } catch (_: Exception) {
             return LedgerTransition.STORAGE_ERROR
         }
-        val digest = sha256(result)
         val bytes = result.toByteArray(Charsets.UTF_8).size
+        if (bytes > MAX_RESULT_BYTES) return LedgerTransition.REJECTED
+        val digest = sha256(result)
         return try {
             db.beginTransaction()
             if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) {
@@ -773,8 +774,9 @@ internal class OperationLedger(
         } catch (_: Exception) {
             return LedgerTransition.STORAGE_ERROR
         }
-        val digest = sha256(result)
         val resultBytes = result.toByteArray(Charsets.UTF_8).size
+        if (resultBytes > MAX_RESULT_BYTES) return LedgerTransition.REJECTED
+        val digest = sha256(result)
         return try {
             db.beginTransaction()
             val root = readRoot(db, rootRequestId) ?: return LedgerTransition.REJECTED
@@ -866,8 +868,9 @@ internal class OperationLedger(
         } catch (_: Exception) {
             return false
         }
-        val digest = sha256(result)
         val bytes = result.toByteArray(Charsets.UTF_8).size
+        if (bytes > MAX_RESULT_BYTES) return false
+        val digest = sha256(result)
         return try {
             if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) return false
             val root = readRoot(db, requestId) ?: return false
@@ -933,8 +936,9 @@ internal class OperationLedger(
         } catch (_: Exception) {
             return LedgerTransition.STORAGE_ERROR
         }
-        val digest = sha256(result)
         val resultBytes = result.toByteArray(Charsets.UTF_8).size
+        if (resultBytes > MAX_RESULT_BYTES) return LedgerTransition.REJECTED
+        val digest = sha256(result)
         return try {
             db.beginTransaction()
             val root = readRoot(db, requestId) ?: return LedgerTransition.REJECTED
