@@ -30,6 +30,7 @@ internal enum class OperationRootState {
     ACTIVE,
     VERIFIED_TERMINAL,
     QUARANTINED_UNKNOWN,
+    UNKNOWN_ACKNOWLEDGED,
     REJECTED_TERMINAL
 }
 
@@ -735,6 +736,55 @@ internal class OperationLedger(
                 arrayOf(
                     requestId, generation.toString(),
                     SendAttemptState.STAGED_NOT_DISPATCHED.name, resultDigest
+                )
+            )
+            if (changed != 1) return LedgerTransition.REJECTED
+            db.setTransactionSuccessful()
+            LedgerTransition.APPLIED
+        } catch (_: Exception) {
+            LedgerTransition.STORAGE_ERROR
+        } finally {
+            if (db.inTransaction()) db.endTransaction()
+        }
+    }
+
+    @Synchronized
+    fun acknowledgeUnknown(
+        requestId: String,
+        identityDigest: String,
+        now: Long
+    ): LedgerTransition {
+        val db = try {
+            writableDatabase
+        } catch (_: Exception) {
+            return LedgerTransition.STORAGE_ERROR
+        }
+        return try {
+            db.beginTransaction()
+            if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) {
+                return LedgerTransition.REJECTED
+            }
+            val root = readRoot(db, requestId) ?: return LedgerTransition.REJECTED
+            if (root.identityDigest != identityDigest) return LedgerTransition.IDENTITY_CONFLICT
+            if (root.state == OperationRootState.UNKNOWN_ACKNOWLEDGED) {
+                db.setTransactionSuccessful()
+                return LedgerTransition.ALREADY_APPLIED
+            }
+            if (root.state != OperationRootState.QUARANTINED_UNKNOWN) {
+                return LedgerTransition.REJECTED
+            }
+            val values = ContentValues().apply {
+                put("state", OperationRootState.UNKNOWN_ACKNOWLEDGED.name)
+                put("updated_at", now)
+            }
+            val changed = db.update(
+                TABLE_OPERATIONS,
+                values,
+                "request_id=? AND identity_digest=? AND state=?",
+                arrayOf(
+                    requestId,
+                    identityDigest,
+                    OperationRootState.QUARANTINED_UNKNOWN.name
                 )
             )
             if (changed != 1) return LedgerTransition.REJECTED
