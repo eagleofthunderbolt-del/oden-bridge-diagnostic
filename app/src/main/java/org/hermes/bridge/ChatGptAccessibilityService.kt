@@ -257,13 +257,18 @@ class ChatGptAccessibilityService : AccessibilityService() {
         )
     }.getOrNull()
 
-    private fun heartbeatOperationIdentity(requestId: String): OperationIdentity =
-        OperationIdentity(
+    private fun heartbeatOperationIdentity(requestId: String): OperationIdentity {
+        val dueAt = requestId.removePrefix("heartbeat-").toLongOrNull()
+            ?: throw IllegalArgumentException("Heartbeat request ID has no due-slot generation")
+        require(dueAt > 0L)
+        return OperationIdentity(
             requestId = requestId,
             origin = OperationOrigin.HEARTBEAT,
             operationType = "HEARTBEAT",
-            toolName = "HEARTBEAT"
+            toolName = "HEARTBEAT",
+            semanticReference = "due-slot:$dueAt"
         )
+    }
 
     private fun contextResumeOperationIdentity(
         requestId: String,
@@ -1101,6 +1106,11 @@ class ChatGptAccessibilityService : AccessibilityService() {
             return
         }
         if (prefs.getBoolean("context_handoff_pending", false)) {
+            if (!reserveAndStageLedgerOperation(identity, result)) {
+                recordEvent(System.currentTimeMillis(), "UPDATER_RESULT_BLOCKED", CHATGPT_PACKAGE,
+                    "id=" + requestId + " reason=LEDGER_STAGE_FAILED_CONTEXT_HANDOFF")
+                return
+            }
             val saved = prefs.edit()
                 .putString("pending_action_id", requestId)
                 .putString("pending_action_result", result)
@@ -1308,9 +1318,9 @@ class ChatGptAccessibilityService : AccessibilityService() {
         // or ChatGPT has not completed the transition yet.
         val operationIdentity = markerOperationIdentity(requestId, tool) ?: return
         if (prefs.getBoolean("context_handoff_pending", false)) {
-            if (!reserveLedgerOperation(operationIdentity)) {
+            if (!reserveAndStageLedgerOperation(operationIdentity, result)) {
                 recordEvent(System.currentTimeMillis(), "ACTION_BLOCKED", CHATGPT_PACKAGE,
-                    "id=" + requestId + " reason=LEDGER_ADMISSION_DENIED")
+                    "id=" + requestId + " reason=LEDGER_RESERVATION_OR_STAGE_FAILED")
                 return
             }
             val saved = prefs.edit()
