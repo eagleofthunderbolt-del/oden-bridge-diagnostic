@@ -20,7 +20,7 @@ class OperationLedgerTest {
 
     @After
     fun cleanUp() {
-        databaseNames.forEach(context::deleteDatabase)
+        databaseNames.forEach { context.deleteDatabase(it) }
     }
 
     private fun newLedger(
