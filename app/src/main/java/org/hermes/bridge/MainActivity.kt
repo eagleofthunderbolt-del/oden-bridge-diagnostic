@@ -213,6 +213,7 @@ class MainActivity : Activity() {
         val result = prefs.getString("pending_action_result", null)
         val identityDigest = prefs.getString("pending_action_identity_digest", null)
         val generation = prefs.getInt("pending_action_attempt_generation", -1)
+        val pendingTool = prefs.getString("pending_action_tool", "DEVICE_TIME") ?: "DEVICE_TIME"
         if (requestId.isNullOrBlank() || result.isNullOrBlank() ||
             identityDigest.isNullOrBlank() || generation <= 0 ||
             prefs.getString("pending_action_stage", null) != "SEND_ATTEMPTED" ||
@@ -288,6 +289,16 @@ class MainActivity : Activity() {
                     refreshDiagnostics()
                     return@setPositiveButton
                 }
+                if (pendingTool == "HEARTBEAT") {
+                    val now = System.currentTimeMillis()
+                    prefs.edit()
+                        .putLong("heartbeat_last_verified_time", now)
+                        .putLong("heartbeat_next_due_time", now + ChatGptAccessibilityService.HEARTBEAT_INTERVAL_MS)
+                        .putBoolean("heartbeat_due", false)
+                        .remove("heartbeat_in_flight_id")
+                        .remove("heartbeat_last_defer_reason")
+                        .apply()
+                }
                 sendBroadcast(
                     Intent(ChatGptAccessibilityService.ACTION_QUARANTINE_ARCHIVE_CHANGED)
                         .setPackage(packageName)
@@ -295,6 +306,13 @@ class MainActivity : Activity() {
                 Toast.makeText(this,
                     "Recorded USER-ATTESTED delivery. This is not a system-verified receipt.",
                     Toast.LENGTH_LONG).show()
+                if (pendingTool == "UPDATE_SELF" &&
+                    prefs.getBoolean("updater_install_after_report", false)
+                ) {
+                    prefs.edit().putBoolean("updater_install_after_report", false).apply()
+                    val installStatus = UpdateManager.installDownloadedUpdate(applicationContext)
+                    Toast.makeText(this, installStatus, Toast.LENGTH_LONG).show()
+                }
                 refreshDiagnostics()
             }
             .setNegativeButton("I cannot verify", null)
