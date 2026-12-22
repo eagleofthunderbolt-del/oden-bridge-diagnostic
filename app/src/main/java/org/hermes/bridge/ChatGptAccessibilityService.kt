@@ -739,7 +739,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val generation = snapshot.attemptGeneration ?: return false
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (prefs.getString("pending_action_identity_digest", null) != snapshot.identityDigest ||
-            prefs.getInt("pending_action_attempt_generation", -1) != currentGeneration
+            prefs.getInt("pending_action_attempt_generation", -1) != generation
         ) return false
         return ledger.canResumeStagedAttempt(
             requestId, snapshot.identityDigest, generation, result
@@ -2604,7 +2604,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             prefs.getString("pending_action_result", null) != result ||
             prefs.getString("pending_action_stage", null) != "SEND_ATTEMPTED" ||
             prefs.getString("pending_action_identity_digest", null) != identityDigest ||
-            prefs.getInt("pending_action_attempt_generation", -1) != generation ||
+            prefs.getInt("pending_action_attempt_generation", -1) != currentGeneration ||
             prefs.getBoolean(KEY_MONITORING_PAUSED, false) ||
             prefs.getBoolean("context_handoff_pending", false)
         ) {
