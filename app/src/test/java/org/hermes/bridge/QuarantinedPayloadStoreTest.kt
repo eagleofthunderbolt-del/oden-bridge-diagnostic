@@ -128,6 +128,30 @@ class QuarantinedPayloadStoreTest {
     }
 
     @Test
+    fun archiveDigestMetadataMustMatchAndCanOnlyBeReboundFromExactBytes() {
+        val store = QuarantinedPayloadStore(prefs)
+        val result = "ledger-bound-result"
+        assertEquals(QuarantineArchiveResult.STORED, store.archive("digest-bound", result))
+        prefs.edit()
+            .putString("quarantined_payload_digest_digest-bound", "0".repeat(64))
+            .commit()
+        assertTrue(store.hasIntegrityError())
+        assertFalse(store.list().single().integrityValid)
+        assertFalse(store.markExported("digest-bound"))
+        assertFalse(store.bindExpectedLedgerResult(
+            "digest-bound", sha256Utf8Hex(result + " different"),
+            result.toByteArray(Charsets.UTF_8).size
+        ))
+        assertTrue(store.bindExpectedLedgerResult(
+            "digest-bound", sha256Utf8Hex(result),
+            result.toByteArray(Charsets.UTF_8).size
+        ))
+        assertFalse(store.hasIntegrityError())
+        assertTrue(store.list().single().integrityValid)
+        assertTrue(store.markExported("digest-bound"))
+    }
+
+    @Test
     fun indexedMissingPayloadRemainsVisibleAsIntegrityError() {
         prefs.edit()
             .putStringSet(QuarantinedPayloadStore.KEY_IDS, setOf("orphan-index"))
