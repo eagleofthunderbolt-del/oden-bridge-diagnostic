@@ -379,3 +379,10 @@ Build the device-side tool layer as a small typed registry around the existing s
 - Narrow fix: reserve USER_ATTESTED_DELIVERY from recordCallbackEvent(); keep the existing table and schema migration unchanged. Added a SQLite/Robolectric regression assertion that callback pre-emption is rejected before the legitimate attestation transaction succeeds. Commits: 9b799cefd7bc46d580739c3f8f352cc9abf24d4a and 678625d51fc481d2fb4827220f5dee8863aab152.
 - Independent-review integrity: comment 7959155039 is authored by eagleofthunderbolt-del, not Wilbur, notwithstanding its heading. Do not count it as Wilbur's review. Wilbur's latest attributable review remains 7958489595; a new request for review of this narrow guard and the integrated current head is comment 7959182816.
 - No CI run exists for the current head at last check; no test/build/device success is claimed. Full production service lifecycle crash-injection coverage remains open. PR #8 stays unmerged.
+
+
+### Updater child admission atomicity follow-up
+- Wilbur's earlier finding was valid at the source boundary: the old method read the parent with `readableDatabase` and only later called `reserveOperation()`, which opened a separate transaction.
+- Orville refactored reservation into `reserveOperationInTransaction(db, identity, now)`. Both normal reservation and child reservation call this primitive inside their own SQLite transaction. The child transaction now reads the parent through the writable connection, checks migration status and exact parent digest/state/origin/type/tool, then checks child identity/capacity and inserts the child before one commit.
+- Commit: `22c0c4f7ea15c0209d5c9a4ea003d81b2672a90d`. Existing tests exercise valid/invalid parent admission, duplicate child idempotency, UNKNOWN rejection, and user-attested parent admission. No execution/CI result yet.
+- This closes the check/insert transaction boundary at source level; independent re-review and fresh CI remain required.
