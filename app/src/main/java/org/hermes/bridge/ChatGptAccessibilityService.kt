@@ -497,14 +497,15 @@ class ChatGptAccessibilityService : AccessibilityService() {
 
     private fun updaterPostReportOperationIdentity(
         requestId: String,
-        parentRequestId: String
+        parentRequestId: String,
+        parentIdentityDigest: String
     ): OperationIdentity? = runCatching {
         OperationIdentity(
             requestId = requestId,
             origin = OperationOrigin.UPDATER,
             operationType = "UPDATE_REPORT",
             toolName = "UPDATE_SELF_POST",
-            semanticReference = "parent:$parentRequestId"
+            semanticReference = "parent:$parentRequestId:$parentIdentityDigest"
         )
     }.getOrNull()
 
@@ -540,7 +541,15 @@ class ChatGptAccessibilityService : AccessibilityService() {
     private fun reserveLedgerOperation(identity: OperationIdentity): Boolean {
         if (!operationLedgerReady) return false
         val ledger = operationLedger ?: return false
-        return when (ledger.reserveOperation(identity, System.currentTimeMillis())) {
+        val now = System.currentTimeMillis()
+        val admission = if (identity.origin == OperationOrigin.UPDATER) {
+            val parts = identity.semanticReference?.split(':') ?: return false
+            if (parts.size != 3 || parts[0] != "parent") return false
+            ledger.reserveUpdaterChildOperation(identity, parts[1], parts[2], now)
+        } else {
+            ledger.reserveOperation(identity, now)
+        }
+        return when (admission) {
             LedgerAdmission.CREATED, LedgerAdmission.ALREADY_EXISTS -> {
                 val snapshot = ledger.snapshot(identity.requestId) ?: return false
                 snapshot.identityDigest == identity.digestHex() &&
