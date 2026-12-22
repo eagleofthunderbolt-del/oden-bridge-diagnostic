@@ -177,3 +177,22 @@ Build the device-side tool layer as a small typed registry around the existing s
 - The 0.6.26 CI release evidence recorded above belongs to this bridge repository's earlier release and must not be confused with the later user-reported 0.6.34 device snapshot.
 - No new source changes, build, APK publication, or physical-device verification were performed in this log-consolidation step.
 - Next verification should identify the two installed package IDs/version codes, establish which app owns the active notification listener, and capture a fresh end-to-end event trace before claiming signal detection works.
+
+
+## 2026-12-22 — Orville review of uncertain-send recovery and accessibility diagnostics
+
+### Scope and evidence
+- Re-read the repository collaboration log and regression baseline before review.
+- Reviewed open PR #8 (uncertain-send quarantine), PR #9 (full accessibility-tree dump), and PR #10 (dump scheduling status).
+- Confirmed PR #8's CI run #49399188487 and PR #9/#10 CI runs #49401700915 completed successfully. These validate the respective CI build/test workflows only; they do not establish physical-device behavior or privacy properties.
+
+### Review findings recorded
+- PR #8: the quarantine path releases the active slot and deletes `pending_action_result`, while retaining only metadata. The visible-tree check cannot establish that the currently displayed conversation is the original destination. Requested bounded user-recoverable preservation or independently supported destination binding, plus lifecycle tests. The delivery state must remain UNKNOWN; no automatic resend is authorized.
+- PR #9: requested explicit retention/deletion for raw accessibility dumps, collision-safe filenames, a total serialized-output ceiling, and tests for traversal limits, truncation, read failures, and node recycling. Noted overlap with PR #10.
+- PR #10: requested consolidation/sequencing with PR #9, retention/cleanup, collision-safe naming, total output cap, and focused scheduling/cancellation and failure-path tests.
+- These are Orville source reviews submitted through the repository owner's Big man GitHub account. They are not independent reviewer approvals. A follow-up comment on PR #8 explicitly corrected the word “Independent” in the review text; the review record itself remains a COMMENTED owner-account review.
+
+### Verification and limitations
+- PRs #8, #9, and #10 remain open; no merge or application source change was made in this session.
+- No physical device was available for verification. No live accessibility capture or privacy behavior is claimed.
+- Next useful gate is author response and code revision addressing data recoverability and dump-data lifecycle before merge consideration.
