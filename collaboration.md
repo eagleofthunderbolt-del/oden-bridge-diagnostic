@@ -247,3 +247,8 @@ Build the device-side tool layer as a small typed registry around the existing s
 - `UpdateManager` persists the full parent ID separately from the bounded child report ID. Queue admission requires the parent root to exist as VERIFIED_TERMINAL; `OperationLedger.reserveUpdaterChildOperation()` independently checks the parent's exact digest, terminal state, origin, operation type and tool before reserving the child.
 - Legacy post-update reports without a verifiable parent identity are intentionally blocked rather than guessed. The child has its own permanent identity and send-attempt lifecycle.
 - Added tests for updater child identity binding, rejection before parent verification, and parent-digest mismatch. The post-install child lifecycle test now verifies the parent operation first, then reserves and verifies the child.
+
+
+### CONFIRM_NOT_SENT implementation boundary
+- The service currently records CONFIRM_NOT_SENT as a permanent REJECTED_TERMINAL command identity and logs `ONE_SHOT_RECOVERY_NOT_ENABLED`. It does not invoke the former preference-only resend path.
+- The append-only one-shot authorization / new attempt-generation design remains a future feature, not implemented in this patch. This is an intentional fail-closed interim choice. Implementing it requires a durable authorization table, exact root/result binding, atomic single-use consumption, command-ID replay protection and adversarial concurrency/restart tests. Do not describe the recovery feature as implemented.
