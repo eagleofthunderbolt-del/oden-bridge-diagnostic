@@ -11,6 +11,17 @@ internal enum class PendingRecoveryDraftState {
 
 internal fun isPendingSendStageClickEligible(stage: String?): Boolean = stage == "DRAFT_SET"
 
+internal fun isCapturedPendingSendCurrent(
+    capturedId: String,
+    capturedResult: String,
+    currentId: String?,
+    currentResult: String?,
+    currentStage: String?
+): Boolean =
+    currentId == capturedId &&
+        currentResult == capturedResult &&
+        isPendingSendStageClickEligible(currentStage)
+
 /**
  * Legacy SharedPreferences fields cannot prove that an attempt stayed before the
  * dispatch boundary. Confirmation remains disabled until the durable ledger owns
