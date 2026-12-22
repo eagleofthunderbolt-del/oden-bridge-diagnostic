@@ -227,3 +227,37 @@ Build the device-side tool layer as a small typed registry around the existing s
 ### Current gate
 - PR #8 requires durable unresolved-operation identity/recovery and replay suppression before merge consideration.
 - PR #10 (preferred consolidation branch) requires privacy lifecycle, output cap, package boundary, collision-safe persistence, and focused tests; PR #9 should be superseded/closed only after consolidation is confirmed.
+
+
+
+## 2026-12-22 — Follow-up source trace for PR #8 quarantine durability
+
+### Refreshed state
+- Rechecked open PRs #8, #9, and #10 and their exact heads. All three remain open and unchanged; no author response or source revision was present at this refresh.
+- PR #8 head: `b1963df072be311b1513b14fb79794765dd5f776`.
+- PR #9 head: `77699f2137ec94a1a787b8428fe5b4d22173e8bf`.
+- PR #10 head: `1d534ea40958897f0457757107f1fc9442496f0a`.
+- CI runs for these heads are complete and successful (#415/#414 for PR #8, #426 for PR #9, #427 for PR #10). This remains CI evidence only.
+
+### Additional PR #8 source findings
+- Re-traced `processHermesAction()`, `quarantineUncertainPendingAction()`, startup recovery, the pending-action verifier, and the rolling processed-ID cache at the exact PR #8 head.
+- The ordinary action gate rejects IDs only when present in `processed_action_ids` or equal to the current active pending ID. Quarantine removes the active pending ID and does not add a durable tombstone. Re-observation of the same marker can therefore pass the gate after quarantine/restart; the last-50 processed cache is not a durable substitute.
+- Quarantine writes only a 20-entry metadata history, removes `pending_action_result`, and releases the active slot. Older unresolved records can be evicted and the saved result is no longer available for user-directed reconciliation.
+- The quarantine state update uses `SharedPreferences.Editor.apply()`. A follow-up implementation must not treat this asynchronous disk write as a durable commit barrier before deleting the active pending record. Persist the unresolved record/tombstone successfully first; if persistence fails, retain the active pending state and fail closed.
+- The verifier's `resultScanComplete` flag only means its bounded traversal queue drained within `MAX_NODES`; it does not bind the currently visible ChatGPT conversation to the original destination. A complete scan of another conversation cannot prove non-delivery in the original one.
+- Startup currently restores/reviews active pending states, but there is no startup reconciliation of a durable quarantine ledger because no such ledger exists yet.
+
+### Design constraints before implementation
+1. Separate active-slot liveness from unresolved-operation retention and replay suppression.
+2. Keep delivery outcome `UNKNOWN`; never convert quarantine into delivered/processed and never automatically resend.
+3. Store a durable tombstone keyed by exact request ID and bound to a deterministic digest of the accepted action identity. Same ID/same digest is suppressed; same ID/different digest is a hard conflict; a distinct ID remains independent.
+4. Commit the tombstone/unresolved record durably before clearing active pending keys. If the commit fails, do not release the active slot.
+5. Do not silently evict unresolved tombstones. Define a hard capacity and fail-closed behavior when full; do not guess a user-facing reconciliation/deletion policy.
+6. Preserve enough bounded, private recovery evidence for user-directed reconciliation, or do not discard the saved result. Any payload retention needs an explicit size and privacy lifecycle.
+7. Check the tombstone before all action-specific branches, including updater and recovery dispatch, not only the ordinary read-only path.
+8. Add tests for persistence failure, restart, same-ID replay, same-ID/different-digest conflict, distinct IDs, capacity exhaustion, and recovery/export without resend.
+
+### Work performed and limits
+- Read the repository instructions, regression baseline, collaboration log, PR #8 patch, action registry, service lifecycle and relevant unit tests.
+- No source code changed and no PR was opened. No physical-device test was performed.
+- PR #8 remains blocked from merge; PR #10 remains the preferred consolidation candidate but still has privacy/data-lifecycle blockers; PR #9 must not merge independently.
