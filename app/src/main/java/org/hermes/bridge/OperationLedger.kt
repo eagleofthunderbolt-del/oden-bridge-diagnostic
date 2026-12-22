@@ -278,12 +278,10 @@ internal class OperationLedger(
                     )
                 }
                 pending?.let { active ->
-                    val state = if (active.stage == "WAITING_NEW_CHAT" ||
-                        active.stage == "CONTEXT_TRANSFORM_PREPARED"
-                    ) {
-                        OperationRootState.RESERVED
-                    } else {
-                        OperationRootState.ACTIVE
+                    val state = when (active.stage) {
+                        "WAITING_NEW_CHAT", "CONTEXT_TRANSFORM_PREPARED" -> OperationRootState.RESERVED
+                        "QUARANTINED_UNKNOWN" -> OperationRootState.QUARANTINED_UNKNOWN
+                        else -> OperationRootState.ACTIVE
                     }
                     val rootValues = ContentValues().apply {
                         put("request_id", active.requestId)
@@ -305,6 +303,7 @@ internal class OperationLedger(
 
                     val attemptState = when (active.stage) {
                         "SEND_ATTEMPTED" -> SendAttemptState.DISPATCH_INTENT
+                        "QUARANTINED_UNKNOWN" -> SendAttemptState.UNKNOWN
                         "WAITING_NEW_CHAT", "CONTEXT_TRANSFORM_PREPARED",
                         "SETTING_DRAFT", "BLOCKED_USER_DRAFT" ->
                             SendAttemptState.AUTHORIZED_NOT_STAGED
