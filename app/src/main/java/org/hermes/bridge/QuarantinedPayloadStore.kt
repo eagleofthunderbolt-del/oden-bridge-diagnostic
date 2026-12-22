@@ -16,7 +16,10 @@ internal data class QuarantinedPayload(
     val result: String?,
     val byteLength: Int,
     val exported: Boolean,
-    val acknowledged: Boolean
+    val acknowledged: Boolean,
+    val expectedDigest: String?,
+    val expectedByteLength: Int?,
+    val integrityValid: Boolean
 )
 
 /**
@@ -37,9 +40,17 @@ internal class QuarantinedPayloadStore(
     }
 
     @Synchronized
-    fun archive(requestId: String, result: String): QuarantineArchiveResult {
+    fun archive(
+        requestId: String,
+        result: String,
+        expectedDigest: String = sha256Utf8Hex(result),
+        expectedByteLength: Int = result.toByteArray(Charsets.UTF_8).size
+    ): QuarantineArchiveResult {
         if (!REQUEST_ID_PATTERN.matches(requestId)) return QuarantineArchiveResult.INVALID_INPUT
         val bytes = result.toByteArray(Charsets.UTF_8).size
+        if (expectedDigest != sha256Utf8Hex(result) || expectedByteLength != bytes) {
+            return QuarantineArchiveResult.INVALID_INPUT
+        }
         if (result.isBlank() || bytes > MAX_RESULT_BYTES) return QuarantineArchiveResult.INVALID_INPUT
 
         return try {
@@ -47,7 +58,11 @@ internal class QuarantinedPayloadStore(
             val key = payloadKey(requestId)
             val existing = preferences.getString(key, null)
             if (existing != null) {
-                return if (requestId in ids && existing == result) {
+                val storedDigest = preferences.getString(digestKey(requestId), null)
+                val storedBytes = preferences.getInt(byteLengthKey(requestId), -1)
+                return if (requestId in ids && existing == result &&
+                    storedDigest == expectedDigest && storedBytes == expectedByteLength
+                ) {
                     QuarantineArchiveResult.ALREADY_STORED
                 } else {
                     QuarantineArchiveResult.IDENTITY_CONFLICT
@@ -68,6 +83,8 @@ internal class QuarantinedPayloadStore(
             val updatedIds = ids.toMutableSet().apply { add(requestId) }
             val committed = preferences.edit()
                 .putString(key, result)
+                .putString(digestKey(requestId), expectedDigest)
+                .putInt(byteLengthKey(requestId), expectedByteLength)
                 .putStringSet(KEY_IDS, updatedIds)
                 .commit()
             if (committed) QuarantineArchiveResult.STORED else QuarantineArchiveResult.STORAGE_ERROR
@@ -80,12 +97,21 @@ internal class QuarantinedPayloadStore(
     fun list(): List<QuarantinedPayload> = try {
         storedIds().sorted().map { id ->
             val result = preferences.getString(payloadKey(id), null)
+            val actualBytes = result?.toByteArray(Charsets.UTF_8)?.size ?: 0
+            val expectedDigest = preferences.getString(digestKey(id), null)
+            val expectedBytes = if (preferences.contains(byteLengthKey(id))) {
+                preferences.getInt(byteLengthKey(id), -1)
+            } else null
             QuarantinedPayload(
                 requestId = id,
                 result = result,
-                byteLength = result?.toByteArray(Charsets.UTF_8)?.size ?: 0,
+                byteLength = actualBytes,
                 exported = preferences.getBoolean(exportedKey(id), false),
-                acknowledged = preferences.getBoolean(acknowledgedKey(id), false)
+                acknowledged = preferences.getBoolean(acknowledgedKey(id), false),
+                expectedDigest = expectedDigest,
+                expectedByteLength = expectedBytes,
+                integrityValid = result != null &&
+                    expectedDigest == sha256Utf8Hex(result) && expectedBytes == actualBytes
             )
         }
     } catch (_: Exception) {
@@ -159,6 +185,8 @@ internal class QuarantinedPayloadStore(
             val updatedIds = ids.toMutableSet().apply { remove(requestId) }
             preferences.edit()
                 .remove(payloadKey(requestId))
+                .remove(digestKey(requestId))
+                .remove(byteLengthKey(requestId))
                 .remove(exportedKey(requestId))
                 .remove(acknowledgedKey(requestId))
                 .putStringSet(KEY_IDS, updatedIds)
@@ -171,7 +199,12 @@ internal class QuarantinedPayloadStore(
     /** True when the index is malformed or any indexed payload is missing. */
     @Synchronized
     fun hasIntegrityError(): Boolean = try {
-        storedIds().any { preferences.getString(payloadKey(it), null) == null }
+        storedIds().any { id ->
+            val payload = preferences.getString(payloadKey(id), null)
+            payload == null ||
+                preferences.getString(digestKey(id), null) != sha256Utf8Hex(payload) ||
+                preferences.getInt(byteLengthKey(id), -1) != payload.toByteArray(Charsets.UTF_8).size
+        }
     } catch (_: Exception) {
         true
     }
@@ -229,12 +262,16 @@ internal class QuarantinedPayloadStore(
     }
 
     private fun payloadKey(requestId: String): String = KEY_PREFIX + requestId
+    private fun digestKey(requestId: String): String = KEY_DIGEST_PREFIX + requestId
+    private fun byteLengthKey(requestId: String): String = KEY_BYTE_LENGTH_PREFIX + requestId
     private fun exportedKey(requestId: String): String = KEY_EXPORTED_PREFIX + requestId
     private fun acknowledgedKey(requestId: String): String = KEY_ACKNOWLEDGED_PREFIX + requestId
 
     companion object {
         const val KEY_IDS = "quarantined_payload_ids"
         private const val KEY_PREFIX = "quarantined_payload_"
+        private const val KEY_DIGEST_PREFIX = "quarantined_payload_digest_"
+        private const val KEY_BYTE_LENGTH_PREFIX = "quarantined_payload_bytes_"
         private const val KEY_EXPORTED_PREFIX = "quarantined_payload_exported_"
         private const val KEY_ACKNOWLEDGED_PREFIX = "quarantined_payload_acknowledged_"
         private const val MAX_ENTRIES = 64
