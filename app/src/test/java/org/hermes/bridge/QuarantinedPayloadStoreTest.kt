@@ -128,6 +128,91 @@ class QuarantinedPayloadStoreTest {
     }
 
     @Test
+    fun indexedMissingPayloadRemainsVisibleAsIntegrityError() {
+        prefs.edit()
+            .putStringSet(QuarantinedPayloadStore.KEY_IDS, setOf("orphan-index"))
+            .commit()
+        val store = QuarantinedPayloadStore(prefs)
+        assertTrue(store.hasIntegrityError())
+        assertEquals(1, store.list().size)
+        assertNull(store.list().single().result)
+        assertEquals(QuarantineArchiveResult.STORAGE_ERROR,
+            store.archive("orphan-index", "active-authoritative"))
+    }
+
+    @Test
+    fun malformedArchiveIndexIsReportedAsIntegrityError() {
+        prefs.edit()
+            .putStringSet(QuarantinedPayloadStore.KEY_IDS, setOf("bad|id"))
+            .commit()
+        val store = QuarantinedPayloadStore(prefs)
+        assertTrue(store.hasIntegrityError())
+        assertTrue(store.list().isEmpty())
+    }
+
+    @Test
+    fun compareDeleteRemovesOnlyMismatchedArchiveAndPreservesActiveBytes() {
+        val store = QuarantinedPayloadStore(prefs)
+        val active = "ledger-matching-active-result"
+        val corrupt = "different-corrupt-archive"
+        assertEquals(QuarantineArchiveResult.STORED, store.archive("repair-active-wins", corrupt))
+        assertTrue(prefs.edit().putString("pending_action_result", active).commit())
+
+        assertTrue(store.deleteConflictingPayloadIfUnchanged(
+            "repair-active-wins", corrupt, active
+        ))
+        assertEquals(active, prefs.getString("pending_action_result", null))
+        assertNull(store.read("repair-active-wins"))
+    }
+
+    @Test
+    fun compareDeleteRejectsMatchingArchiveOrChangedArchiveBytes() {
+        val store = QuarantinedPayloadStore(prefs)
+        val exact = "exact-ledger-result"
+        assertEquals(QuarantineArchiveResult.STORED, store.archive("repair-exact", exact))
+        assertFalse(store.deleteConflictingPayloadIfUnchanged("repair-exact", exact, exact))
+        assertEquals(exact, store.read("repair-exact"))
+
+        assertFalse(store.deleteConflictingPayloadIfUnchanged(
+            "repair-exact", "stale-observed-bytes", "active-authoritative"
+        ))
+        assertEquals(exact, store.read("repair-exact"))
+    }
+
+    @Test
+    fun missingPayloadIndexCanBeRepairedWithoutTouchingActiveCopy() {
+        prefs.edit()
+            .putStringSet(QuarantinedPayloadStore.KEY_IDS, setOf("repair-orphan"))
+            .putString("pending_action_result", "verified-active")
+            .commit()
+        val store = QuarantinedPayloadStore(prefs)
+        assertTrue(store.deleteConflictingPayloadIfUnchanged(
+            "repair-orphan", null, "verified-active"
+        ))
+        assertEquals("verified-active", prefs.getString("pending_action_result", null))
+        assertFalse(store.hasIntegrityError())
+        assertEquals(QuarantineArchiveResult.STORED,
+            store.archive("repair-orphan", "verified-active"))
+    }
+
+    @Test
+    fun crashAfterDiscardCanRearchiveFromStillRetainedActiveBytes() {
+        val store = QuarantinedPayloadStore(prefs)
+        val active = "durable-active-result"
+        assertTrue(prefs.edit().putString("pending_action_result", active).commit())
+        assertEquals(QuarantineArchiveResult.STORED,
+            store.archive("crash-rearchive", "corrupt-old-copy"))
+        assertTrue(store.deleteConflictingPayloadIfUnchanged(
+            "crash-rearchive", "corrupt-old-copy", active
+        ))
+
+        // Simulate process death here: the active result remains the recovery source.
+        assertEquals(active, prefs.getString("pending_action_result", null))
+        assertEquals(QuarantineArchiveResult.STORED, store.archive("crash-rearchive", active))
+        assertEquals(active, store.read("crash-rearchive"))
+    }
+
+    @Test
     fun archiveAcknowledgementRequiresPriorCopy() {
         val store = QuarantinedPayloadStore(prefs)
         assertEquals(QuarantineArchiveResult.STORED, store.archive("ack-before-copy", "result"))
