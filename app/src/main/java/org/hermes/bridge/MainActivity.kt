@@ -216,8 +216,7 @@ class MainActivity : Activity() {
         val pendingTool = prefs.getString("pending_action_tool", "DEVICE_TIME") ?: "DEVICE_TIME"
         if (requestId.isNullOrBlank() || result.isNullOrBlank() ||
             identityDigest.isNullOrBlank() || generation <= 0 ||
-            prefs.getString("pending_action_stage", null) != "SEND_ATTEMPTED" ||
-            prefs.getString("pending_action_verification_state", null) != "AWAITING_USER_CONFIRMATION"
+            prefs.getString("pending_action_stage", null) != "SEND_ATTEMPTED"
         ) {
             Toast.makeText(this, "There is no active delivery awaiting confirmation.", Toast.LENGTH_LONG).show()
             refreshDiagnostics()
@@ -268,7 +267,6 @@ class MainActivity : Activity() {
                     latestIdentity == identityDigest &&
                     latestGeneration == generation &&
                     prefs.getString("pending_action_stage", null) == "SEND_ATTEMPTED" &&
-                    prefs.getString("pending_action_verification_state", null) == "AWAITING_USER_CONFIRMATION" &&
                     latest?.rootState == OperationRootState.ACTIVE &&
                     latest.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION &&
                     latest.identityDigest == identityDigest &&
@@ -633,10 +631,24 @@ class MainActivity : Activity() {
         val activeUnknown = prefs.getString("pending_action_stage", null) == "QUARANTINED_UNKNOWN" &&
             !activeId.isNullOrBlank() && payloadStore.read(activeId) == null
         quarantineButton.text = "Review uncertain results (${archiveCount + if (activeUnknown) 1 else 0})"
-        val awaitingConfirmation =
-            prefs.getString("pending_action_verification_state", null) == "AWAITING_USER_CONFIRMATION" &&
-            !prefs.getString("pending_action_id", null).isNullOrBlank() &&
+        val pendingConfirmationId = prefs.getString("pending_action_id", null)
+        val pendingConfirmation = if (
+            prefs.getString("pending_action_stage", null) == "SEND_ATTEMPTED" &&
+            !pendingConfirmationId.isNullOrBlank() &&
             !prefs.getString("pending_action_result", null).isNullOrBlank()
+        ) {
+            runCatching {
+                val ledger = OperationLedger(applicationContext)
+                val snapshot = ledger.snapshot(pendingConfirmationId)
+                val eligible = snapshot?.rootState == OperationRootState.ACTIVE &&
+                    snapshot.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION &&
+                    snapshot.identityDigest == prefs.getString("pending_action_identity_digest", null) &&
+                    snapshot.attemptGeneration == prefs.getInt("pending_action_attempt_generation", -1)
+                ledger.close()
+                eligible
+            }.getOrDefault(false)
+        } else false
+        val awaitingConfirmation = pendingConfirmation
         confirmDeliveryButton.isEnabled = awaitingConfirmation
         confirmDeliveryButton.text = if (awaitingConfirmation) {
             "Review delivery awaiting your confirmation"
