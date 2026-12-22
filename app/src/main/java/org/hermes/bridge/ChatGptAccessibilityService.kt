@@ -1393,13 +1393,21 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 append("ODIN_CONTEXT_SNAPSHOT\n")
                 append(snapshot)
             }
-            prefs.edit()
+            val identity = contextResumeOperationIdentity(requestId, snapshot)
+            if (!reserveLedgerOperation(identity)) {
+                recordEvent(System.currentTimeMillis(), "CONTEXT_RESUME_BLOCKED", CHATGPT_PACKAGE,
+                    "id=" + requestId + " reason=LEDGER_ADMISSION_DENIED")
+                return
+            }
+            val saved = prefs.edit()
                 .putString("pending_action_id", requestId)
                 .putString("pending_action_result", continuation)
                 .putString("pending_action_tool", "CONTEXT_RESUME")
+                .putString("pending_action_semantic_reference", identity.semanticReference)
                 .putString("pending_action_stage", "WAITING_NEW_CHAT")
                 .putLong("pending_action_detected_time", System.currentTimeMillis())
-                .apply()
+                .commit()
+            if (!saved) return
             recordEvent(System.currentTimeMillis(), "CONTEXT_RESUME_QUEUED", CHATGPT_PACKAGE,
                 "id=" + requestId + " snapshot_chars=" + snapshot.length)
         }
@@ -1443,21 +1451,36 @@ class ChatGptAccessibilityService : AccessibilityService() {
         }
         val composer = findNode(root) { it.isEditable } ?: return
         val existingDraft = try { composer.text?.toString().orEmpty() } finally { composer.recycle() }
-        if (existingDraft.isNotBlank()) {
-            if (existingDraft.filterNot { it.isWhitespace() } ==
-                continuationDraft.filterNot { it.isWhitespace() }) {
-                prefs.edit()
-                    .putString("pending_action_stage", "DRAFT_SET")
-                    .putBoolean("context_handoff_pending", false)
-                    .remove("context_handoff_snapshot")
-                    .remove("context_handoff_old_action_id")
-                    .apply()
-                recordEvent(System.currentTimeMillis(), "CONTEXT_HANDOFF_DRAFT_RECOVERED", CHATGPT_PACKAGE,
-                    "id=" + id + " existing_draft_matches_saved_continuation=true")
-                return
-            }
+        if (existingDraft.isNotBlank() &&
+            existingDraft.filterNot { it.isWhitespace() } !=
+                continuationDraft.filterNot { it.isWhitespace() }
+        ) {
             recordEvent(System.currentTimeMillis(), "CONTEXT_HANDOFF_WAITING", CHATGPT_PACKAGE,
                 "id=" + id + " reason=NEW_CHAT_COMPOSER_NOT_EMPTY")
+            return
+        }
+
+        if (!stagePendingLedgerForSend(id, tool, continuationDraft, prefs)) {
+            recordEvent(System.currentTimeMillis(), "CONTEXT_HANDOFF_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + id + " reason=LEDGER_STAGE_OR_BINDING_FAILED")
+            return
+        }
+        val stagedPreferences = prefs.edit()
+            .putString("pending_action_result", continuationDraft)
+            .putString("pending_action_stage",
+                if (existingDraft.isNotBlank()) "DRAFT_SET" else "SETTING_DRAFT")
+            .putBoolean("context_handoff_pending", false)
+            .remove("context_handoff_snapshot")
+            .remove("context_handoff_old_action_id")
+            .commit()
+        if (!stagedPreferences) {
+            recordEvent(System.currentTimeMillis(), "CONTEXT_HANDOFF_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + id + " reason=PENDING_ENVELOPE_COMMIT_FAILED")
+            return
+        }
+        if (existingDraft.isNotBlank()) {
+            recordEvent(System.currentTimeMillis(), "CONTEXT_HANDOFF_DRAFT_RECOVERED", CHATGPT_PACKAGE,
+                "id=" + id + " existing_draft_matches_saved_continuation=true")
             return
         }
 
@@ -1478,9 +1501,6 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (inserted) {
             prefs.edit()
                 .putString("pending_action_stage", "DRAFT_SET")
-                .putBoolean("context_handoff_pending", false)
-                .remove("context_handoff_snapshot")
-                .remove("context_handoff_old_action_id")
                 .apply()
             recordEvent(System.currentTimeMillis(), "CONTEXT_HANDOFF_NEW_CHAT_READY", CHATGPT_PACKAGE,
                 "id=" + id + " old_marker_absent=true continuation=resume-odin")
