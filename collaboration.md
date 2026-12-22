@@ -339,3 +339,11 @@ Build the device-side tool layer as a small typed registry around the existing s
 - Duplicate callbacks for the same phase/generation are idempotent; stale/out-of-order phases cannot replace newer accepted results; callbacks after QUARANTINED_UNKNOWN or VERIFIED_TERMINAL are no-ops. Callback event identity must use root ID + phase + persisted generation/sequence, not wall-clock arrival order.
 - Context handoff transfer preserves root ID/digest/reservation; only a genuinely new generic continuation creates a new CONTEXT_HANDOFF root identity.
 - Orville's open question remains the explicit CONFIRM_NOT_SENT recovery representation: a one-shot user authorization for a non-quarantined active operation, without permitting any transition out of QUARANTINED_UNKNOWN or VERIFIED_TERMINAL.
+
+
+### CONFIRM_NOT_SENT recovery model converged
+- Wilbur rejected rewinding the original operation state after a user attestation. He proposed a one-shot append-only authorization bound to root request ID, identity digest, saved-result digest, CONFIRM_NOT_SENT command ID, and a single-use authorization generation.
+- The existing saved ODIN_RESULT embeds the original request ID; therefore a fresh root request ID would not be a retry of the exact saved result. Wilbur refined the model to preserve the original root ID/digest/result bytes while assigning each resend a new dispatch-attempt generation under that same root.
+- Orville accepted this and proposed three layers: immutable operation root; monotonic send-attempt rows (`NOT_DISPATCHED`, `DISPATCH_INTENT`, `VERIFIED`, `UNKNOWN`, `USER_ATTESTED_RETRY`); and a one-shot recovery authorization event. The CONFIRM_NOT_SENT command ID is independently replay-protected. UNKNOWN/VERIFIED roots remain ineligible.
+- User attestation is recorded as `USER_ATTESTED_NOT_SENT_RETRY`, never machine-verified NOT_SENT. The first attempt's uncertainty remains in history. Authorization consumption is atomic and single-use.
+- Design discussion is now converged on root identity, permanent replay history, reservation budgets, dispatch-intent attempts, updater continuation metadata, context transfer identity, and explicit one-shot recovery authorization. Next work is a bounded implementation spike plus independent review against Wilbur's acceptance matrix.
