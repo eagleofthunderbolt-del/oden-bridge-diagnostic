@@ -321,11 +321,27 @@ class ChatGptAccessibilityService : AccessibilityService() {
             transition == LedgerTransition.ALREADY_APPLIED
     }
 
+    private fun bindLedgerPending(
+        requestId: String,
+        prefs: android.content.SharedPreferences
+    ): Boolean {
+        val snapshot = operationLedger?.snapshot(requestId) ?: return false
+        val generation = snapshot.attemptGeneration ?: return false
+        return prefs.edit()
+            .putString("pending_action_identity_digest", snapshot.identityDigest)
+            .putInt("pending_action_attempt_generation", generation)
+            .commit()
+    }
+
     private fun canResumeLedgerPending(requestId: String, result: String): Boolean {
         if (!operationLedgerReady) return false
         val ledger = operationLedger ?: return false
         val snapshot = ledger.snapshot(requestId) ?: return false
         val generation = snapshot.attemptGeneration ?: return false
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        if (prefs.getString("pending_action_identity_digest", null) != snapshot.identityDigest ||
+            prefs.getInt("pending_action_attempt_generation", -1) != generation
+        ) return false
         return ledger.canResumeStagedAttempt(
             requestId, snapshot.identityDigest, generation, result
         )
@@ -340,6 +356,10 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val ledger = operationLedger ?: return false
         val snapshot = ledger.snapshot(requestId) ?: return false
         val generation = snapshot.attemptGeneration ?: return false
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        if (prefs.getString("pending_action_identity_digest", null) != snapshot.identityDigest ||
+            prefs.getInt("pending_action_attempt_generation", -1) != generation
+        ) return false
         val transition = if (verified) {
             ledger.markVerified(requestId, generation, result, System.currentTimeMillis())
         } else {
