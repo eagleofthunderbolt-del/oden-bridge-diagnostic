@@ -27,6 +27,15 @@ class PendingActionRecoveryTest {
     }
 
     @Test
+    fun positiveDeliveryRequiresComposerAndCompleteVisibleResultScan() {
+        assertTrue(isPositiveDeliveryEvidence(true, true, true, true))
+        assertFalse(isPositiveDeliveryEvidence(false, true, true, true))
+        assertFalse(isPositiveDeliveryEvidence(true, false, true, true))
+        assertFalse(isPositiveDeliveryEvidence(true, true, false, true))
+        assertFalse(isPositiveDeliveryEvidence(true, true, true, false))
+    }
+
+    @Test
     fun onlyPreDispatchDraftStageCanEnterSendScheduler() {
         assertTrue(isPendingSendStageClickEligible("DRAFT_SET"))
         assertFalse(isPendingSendStageClickEligible("SEND_ATTEMPTED"))
