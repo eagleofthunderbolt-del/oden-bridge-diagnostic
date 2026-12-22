@@ -1817,9 +1817,19 @@ class ChatGptAccessibilityService : AccessibilityService() {
     }
 
     private fun attemptPendingSend(id: String, result: String) {
+        if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        if (prefs.getString("pending_action_id", null) != id ||
-            !isPendingSendStageClickEligible(prefs.getString("pending_action_stage", "DRAFT_SET"))) return
+        if (!isCapturedPendingSendCurrent(
+                id, result,
+                prefs.getString("pending_action_id", null),
+                prefs.getString("pending_action_result", null),
+                prefs.getString("pending_action_stage", "DRAFT_SET")
+            ) || !canResumeLedgerPending(id, result)
+        ) {
+            recordEvent(System.currentTimeMillis(), "ACTION_SEND_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + id + " reason=LEDGER_OR_PENDING_BINDING_REJECTED")
+            return
+        }
         if (prefs.getString("pending_action_tool", "") == "HEARTBEAT" &&
             !prefs.getBoolean("heartbeat_enabled", false)) {
             recordEvent(System.currentTimeMillis(), "HEARTBEAT_SEND_BLOCKED", CHATGPT_PACKAGE,
@@ -1936,10 +1946,43 @@ class ChatGptAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Persist the dispatch boundary and timestamp synchronously before invoking
-        // ACTION_CLICK. Once this commit succeeds, no return value or later composer
-        // observation may re-arm the same operation for another click.
+        // Revalidate the captured operation tuple after the full accessibility
+        // traversal. The SQLite transaction is the final authorization immediately
+        // before the preference marker and the only ACTION_CLICK invocation.
         val dispatchIntentAt = System.currentTimeMillis()
+        if (!isCapturedPendingSendCurrent(
+                id, result,
+                prefs.getString("pending_action_id", null),
+                prefs.getString("pending_action_result", null),
+                prefs.getString("pending_action_stage", null)
+            )
+        ) {
+            candidates.forEach { it.first.recycle() }
+            recordEvent(dispatchIntentAt, "ACTION_SEND_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + id + " reason=FINAL_PENDING_TUPLE_CHANGED click_invoked=false")
+            return
+        }
+        val snapshot = operationLedger?.snapshot(id)
+        val identityDigest = snapshot?.identityDigest
+        val generation = snapshot?.attemptGeneration
+        if (snapshot == null || identityDigest == null || generation == null ||
+            prefs.getString("pending_action_identity_digest", null) != identityDigest ||
+            prefs.getInt("pending_action_attempt_generation", -1) != generation
+        ) {
+            candidates.forEach { it.first.recycle() }
+            recordEvent(dispatchIntentAt, "ACTION_SEND_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + id + " reason=LEDGER_BINDING_MISSING click_invoked=false")
+            return
+        }
+        val dispatchAuthorized = operationLedger?.beginDispatch(
+            id, identityDigest, generation, result, dispatchIntentAt
+        ) == LedgerTransition.APPLIED
+        if (!dispatchAuthorized) {
+            candidates.forEach { it.first.recycle() }
+            recordEvent(dispatchIntentAt, "ACTION_SEND_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + id + " reason=DURABLE_DISPATCH_GATE_REJECTED click_invoked=false")
+            return
+        }
         val intentPersisted = prefs.edit()
             .putString("pending_action_stage", "SEND_ATTEMPTED")
             .putLong("pending_action_submit_time", dispatchIntentAt)
@@ -1948,7 +1991,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (!intentPersisted) {
             candidates.forEach { it.first.recycle() }
             recordEvent(dispatchIntentAt, "ACTION_SEND_BLOCKED", CHATGPT_PACKAGE,
-                "id=" + id + " reason=DISPATCH_INTENT_PERSIST_FAILED click_invoked=false")
+                "id=" + id + " reason=DISPATCH_PREFERENCE_COMMIT_FAILED click_invoked=false ledger_intent_committed=true")
             return
         }
 
