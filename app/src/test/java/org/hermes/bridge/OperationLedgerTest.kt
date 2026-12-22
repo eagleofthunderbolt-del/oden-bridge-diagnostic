@@ -236,7 +236,7 @@ class OperationLedgerTest {
             ledger.snapshot("old-unknown")?.rootState
         )
         assertEquals(
-            OperationRootState.VERIFIED_TERMINAL,
+            OperationRootState.REJECTED_TERMINAL,
             ledger.snapshot("old-done-1")?.rootState
         )
     }
