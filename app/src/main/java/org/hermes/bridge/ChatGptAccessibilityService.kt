@@ -1484,10 +1484,12 @@ class ChatGptAccessibilityService : AccessibilityService() {
 
     // Resolve an interrupted SET_TEXT operation before any send attempt.
     private fun recoverPendingDraft(delayMs: Long) {
+        if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (prefs.getString("pending_action_stage", "") != "SETTING_DRAFT") return
         val id = prefs.getString("pending_action_id", null) ?: return
         val result = prefs.getString("pending_action_result", null) ?: return
+        if (!canResumeLedgerPending(id, result)) return
         val root = findChatGptRoot() ?: return
         if (root.packageName?.toString() != CHATGPT_PACKAGE) {
             root.recycle()
@@ -1524,10 +1526,12 @@ class ChatGptAccessibilityService : AccessibilityService() {
     // Keep an Odin result durable when the user has another draft in the composer.
     // Resume only after the composer becomes empty or already contains this exact result.
     private fun recoverBlockedPendingDraft() {
+        if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (prefs.getString("pending_action_stage", "") != "BLOCKED_USER_DRAFT") return
         val id = prefs.getString("pending_action_id", null) ?: return
         val result = prefs.getString("pending_action_result", null) ?: return
+        if (!canResumeLedgerPending(id, result)) return
         val root = findChatGptRoot() ?: return
         if (root.packageName?.toString() != CHATGPT_PACKAGE) {
             root.recycle()
@@ -1563,7 +1567,8 @@ class ChatGptAccessibilityService : AccessibilityService() {
 
     private fun deferPendingSend(id: String, reason: String) {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        if (!isCapturedPendingSendCurrent(
+        val result = prefs.getString("pending_action_result", null) ?: return
+        if (!operationLedgerReady || !isCapturedPendingSendCurrent(
                 id, result,
                 prefs.getString("pending_action_id", null),
                 prefs.getString("pending_action_result", null),
@@ -1587,11 +1592,12 @@ class ChatGptAccessibilityService : AccessibilityService() {
     // Re-schedule a saved draft after a service reconnect or a fresh ChatGPT event.
     // SEND_ATTEMPTED is never replayed automatically, preventing duplicate messages.
     private fun schedulePendingSend(delayMs: Long) {
+        if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val id = prefs.getString("pending_action_id", null) ?: return
         val result = prefs.getString("pending_action_result", null) ?: return
         val stage = prefs.getString("pending_action_stage", "DRAFT_SET")
-        if (!isPendingSendStageClickEligible(stage)) return
+        if (!isPendingSendStageClickEligible(stage) || !canResumeLedgerPending(id, result)) return
         if (prefs.getString("pending_action_tool", "") == "HEARTBEAT" &&
             !prefs.getBoolean("heartbeat_enabled", false)) return
 
