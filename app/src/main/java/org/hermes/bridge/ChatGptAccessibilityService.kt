@@ -2164,6 +2164,12 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (prefs.getBoolean("context_handoff_pending", false) ||
             !isPendingSendStageClickEligible(stage) || !canResumeLedgerPending(id, result)
         ) return
+        val scheduledSnapshot = operationLedger?.snapshot(id) ?: return
+        val capturedGeneration = scheduledSnapshot.attemptGeneration ?: return
+        if (!isCapturedAttemptGenerationCurrent(
+                capturedGeneration, prefs.getInt("pending_action_attempt_generation", -1)
+            )
+        ) return
         if (prefs.getString("pending_action_tool", "") == "HEARTBEAT" &&
             !prefs.getBoolean("heartbeat_enabled", false)) return
 
@@ -2187,11 +2193,15 @@ class ChatGptAccessibilityService : AccessibilityService() {
                     prefs.getString("pending_action_id", null),
                     prefs.getString("pending_action_result", null),
                     prefs.getString("pending_action_stage", "DRAFT_SET")
-                )
+                ) &&
+                isCapturedAttemptGenerationCurrent(
+                    capturedGeneration, prefs.getInt("pending_action_attempt_generation", -1)
+                ) &&
+                operationLedger?.snapshot(id)?.attemptGeneration == capturedGeneration
             ) {
                 recordEvent(System.currentTimeMillis(), "ACTION_SEND_CALLBACK_STARTED", CHATGPT_PACKAGE,
-                    "id=" + id)
-                attemptPendingSend(id, result)
+                    "id=" + id + " generation=" + capturedGeneration)
+                attemptPendingSend(id, result, capturedGeneration)
             } else {
                 recordEvent(System.currentTimeMillis(), "ACTION_SEND_CALLBACK_SKIPPED", CHATGPT_PACKAGE,
                     "id=" + id + " reason=STATE_CHANGED_OR_PAUSED")
@@ -2392,7 +2402,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    private fun attemptPendingSend(id: String, result: String) {
+    private fun attemptPendingSend(id: String, result: String, capturedGeneration: Int) {
         if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (prefs.getBoolean("context_handoff_pending", false) ||
@@ -2401,7 +2411,12 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 prefs.getString("pending_action_id", null),
                 prefs.getString("pending_action_result", null),
                 prefs.getString("pending_action_stage", "DRAFT_SET")
-            ) || !canResumeLedgerPending(id, result)
+            ) ||
+            !isCapturedAttemptGenerationCurrent(
+                capturedGeneration, prefs.getInt("pending_action_attempt_generation", -1)
+            ) ||
+            operationLedger?.snapshot(id)?.attemptGeneration != capturedGeneration ||
+            !canResumeLedgerPending(id, result)
         ) {
             recordEvent(System.currentTimeMillis(), "ACTION_SEND_BLOCKED", CHATGPT_PACKAGE,
                 "id=" + id + " reason=LEDGER_OR_PENDING_BINDING_REJECTED")
@@ -2541,10 +2556,13 @@ class ChatGptAccessibilityService : AccessibilityService() {
         }
         val snapshot = operationLedger?.snapshot(id)
         val identityDigest = snapshot?.identityDigest
-        val generation = snapshot?.attemptGeneration
-        if (snapshot == null || identityDigest == null || generation == null ||
-            prefs.getString("pending_action_identity_digest", null) != identityDigest ||
-            prefs.getInt("pending_action_attempt_generation", -1) != generation
+        val currentGeneration = snapshot?.attemptGeneration
+        if (snapshot == null || identityDigest == null || currentGeneration == null ||
+            currentGeneration != capturedGeneration ||
+            !isCapturedAttemptGenerationCurrent(
+                capturedGeneration, prefs.getInt("pending_action_attempt_generation", -1)
+            ) ||
+            prefs.getString("pending_action_identity_digest", null) != identityDigest
         ) {
             candidates.forEach { it.first.recycle() }
             recordEvent(dispatchIntentAt, "ACTION_SEND_BLOCKED", CHATGPT_PACKAGE,
@@ -2552,7 +2570,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             return
         }
         val dispatchAuthorized = operationLedger?.beginDispatch(
-            id, identityDigest, generation, result, dispatchIntentAt
+            id, identityDigest, currentGeneration, result, dispatchIntentAt
         ) == LedgerTransition.APPLIED
         if (!dispatchAuthorized) {
             candidates.forEach { it.first.recycle() }
