@@ -107,6 +107,55 @@ class OperationLedgerTest {
     }
 
     @Test
+    fun contextContinuationCreatesNewAttemptGenerationWithoutChangingRootIdentity() {
+        val ledger = newLedger("ledger_context_generation.db")
+        val operation = identity("context-transfer-1")
+        val original = "ODIN_RESULT id=context-transfer-1"
+        val continuation = "resume-odin snapshot plus exact pending result"
+        assertEquals(LedgerAdmission.CREATED, ledger.reserveOperation(operation, 10L))
+        assertEquals(LedgerTransition.APPLIED, ledger.stageInitialAttempt(operation, original, 11L))
+        val before = ledger.snapshot(operation.requestId)!!
+
+        val restaged = ledger.stageContinuationAttempt(
+            operation.requestId, operation.digestHex(), 1, continuation, 12L
+        )
+        assertEquals(LedgerTransition.APPLIED, restaged.first)
+        assertEquals(2, restaged.second)
+        val after = ledger.snapshot(operation.requestId)!!
+        assertEquals(before.identityDigest, after.identityDigest)
+        assertEquals(2, after.attemptGeneration)
+        assertEquals(SendAttemptState.STAGED_NOT_DISPATCHED, after.attemptState)
+        assertFalse(ledger.canResumeStagedAttempt(
+            operation.requestId, operation.digestHex(), 1, original
+        ))
+        assertTrue(ledger.canResumeStagedAttempt(
+            operation.requestId, operation.digestHex(), 2, continuation
+        ))
+        assertEquals(
+            LedgerTransition.REJECTED,
+            ledger.beginDispatch(operation.requestId, operation.digestHex(), 1, original, 13L)
+        )
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.beginDispatch(operation.requestId, operation.digestHex(), 2, continuation, 14L)
+        )
+    }
+
+    @Test
+    fun contextContinuationCannotRestageAfterDispatchIntent() {
+        val ledger = newLedger("ledger_context_after_intent.db")
+        val operation = identity("context-transfer-after-intent")
+        val original = "ODIN_RESULT id=context-transfer-after-intent"
+        stageAndBegin(ledger, operation, original)
+        val result = ledger.stageContinuationAttempt(
+            operation.requestId, operation.digestHex(), 1, "changed continuation", 4_000L
+        )
+        assertEquals(LedgerTransition.REJECTED, result.first)
+        assertEquals(null, result.second)
+        assertEquals(SendAttemptState.DISPATCH_INTENT, ledger.snapshot(operation.requestId)?.attemptState)
+    }
+
+    @Test
     fun exactResultDigestIsRequiredAtStageAndDispatchBoundaries() {
         val ledger = newLedger("ledger_digest.db")
         val operation = identity("digest-1")
