@@ -141,10 +141,16 @@ internal class OperationLedger(
             """.trimIndent()
         )
         putMeta(db, META_MIGRATION_STATUS, MIGRATION_PENDING)
+        putMeta(db, META_STATE_SCHEMA_VERSION, STATE_SCHEMA_VERSION.toString())
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Never silently discard or reinterpret durable operation identity.
+        if (oldVersion == 1 && newVersion == 2) {
+            // Version 2 adds the terminal UNKNOWN_ACKNOWLEDGED state. The table
+            // layout is unchanged; existing root/attempt rows remain byte-for-byte.
+            putMeta(db, META_STATE_SCHEMA_VERSION, STATE_SCHEMA_VERSION.toString())
+            return
+        }
         throw IllegalStateException("Unsupported operation ledger migration: $oldVersion->$newVersion")
     }
 
@@ -1211,7 +1217,7 @@ internal class OperationLedger(
 
     companion object {
         private const val DATABASE_NAME = "odin_operation_ledger.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
         private const val TABLE_OPERATIONS = "operations"
         private const val TABLE_ATTEMPTS = "send_attempts"
         private const val TABLE_CALLBACK_EVENTS = "callback_events"
@@ -1219,6 +1225,8 @@ internal class OperationLedger(
         private const val META_MIGRATION_STATUS = "legacy_migration_status"
         private const val META_MIGRATION_COMPLETED_AT = "legacy_migration_completed_at"
         private const val META_MIGRATION_ERROR = "legacy_migration_error"
+        private const val META_STATE_SCHEMA_VERSION = "operation_state_schema_version"
+        private const val STATE_SCHEMA_VERSION = 2
         private const val META_MIGRATION_BLOCKED_AT = "legacy_migration_blocked_at"
         private const val MIGRATION_PENDING = "PENDING"
         private const val MIGRATION_COMPLETE = "COMPLETE"
