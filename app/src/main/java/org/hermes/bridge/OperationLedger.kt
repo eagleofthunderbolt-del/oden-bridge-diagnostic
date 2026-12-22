@@ -160,7 +160,8 @@ internal class OperationLedger(
         quarantineHistory: String,
         processedIds: String,
         pending: LegacyPendingOperation?,
-        now: Long
+        now: Long,
+        protectedProcessedIds: Set<String> = emptySet()
     ): Boolean {
         val db = try {
             writableDatabase
@@ -191,7 +192,7 @@ internal class OperationLedger(
 
         val legacyProcessed = processedIds.split(',')
             .map { it.trim() }
-            .filter { it.isNotEmpty() }
+            .filter { it.isNotEmpty() && it !in protectedProcessedIds }
             .distinct()
         if (legacyProcessed.any { !REQUEST_ID_PATTERN.matches(it) }) {
             setMigrationBlocked(db, "MALFORMED_PROCESSED_ID_LIST", now)
@@ -251,7 +252,7 @@ internal class OperationLedger(
                 }
                 legacyProcessed.forEach { id ->
                     insertLegacyRoot(
-                        db, id, "LEGACY", "LEGACY_PROCESSED", OperationRootState.VERIFIED_TERMINAL,
+                        db, id, "LEGACY", "LEGACY_PROCESSED", OperationRootState.REJECTED_TERMINAL,
                         now, identityByteCount(id, "LEGACY")
                     )
                 }
