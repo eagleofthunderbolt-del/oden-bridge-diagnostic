@@ -269,3 +269,11 @@ Build the device-side tool layer as a small typed registry around the existing s
 - `AndroidManifest.xml` already sets `allowBackup=false`; the archive uses app-private preferences and is not sent to network endpoints. It is not encrypted at rest, which Wilbur has been explicitly asked to challenge in his privacy review.
 - Added `QuarantinedPayloadStoreTest` for exact/idempotent archive, identity conflict, count/byte caps, no eviction, copy-before-delete, restart persistence, and permanent replay protection after payload deletion.
 - This is a deliberate refinement of the earlier metadata-only recovery proposal: SQLite still stores no raw result; the separate local archive stores exact payloads only after quarantine for user review/export. No automatic resend or tombstone deletion is possible.
+
+
+### Explicit UNKNOWN acknowledgement and capacity release
+- Added `UNKNOWN_ACKNOWLEDGED` as a terminal root state. It preserves the permanent request-ID/digest tombstone and remains non-sendable, but releases the unresolved-operation reservation budget after explicit user acknowledgement. Permanent identity count/byte capacity is not released and no tombstone is deleted.
+- `OperationLedger.acknowledgeUnknown()` only transitions `QUARANTINED_UNKNOWN -> UNKNOWN_ACKNOWLEDGED`, is idempotent, and requires the exact root identity digest. Replays, staging, continuation, and dispatch remain blocked for acknowledged roots.
+- MainActivity requires a successful Copy result before enabling acknowledgement. The user then explicitly acknowledges the operation is still UNKNOWN; only after the ledger transaction succeeds does the archive record an acknowledgement flag and permit payload deletion. The archive store itself now requires both `exported=true` and `acknowledged=true` before deletion.
+- A crash between ledger acknowledgement, archive acknowledgement, and payload deletion is retryable: the root transition is idempotent, the archive remains until the store acknowledgement and deletion commits succeed, and the permanent tombstone remains regardless.
+- Added tests that acknowledgement frees unresolved capacity while preserving permanent replay identity, and that archive deletion requires both prior copy and acknowledgement.
