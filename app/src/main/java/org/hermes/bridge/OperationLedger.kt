@@ -788,19 +788,24 @@ internal class OperationLedger(
             return LedgerTransition.STORAGE_ERROR
         }
         val digest = sha256(result)
+        val resultBytes = result.toByteArray(Charsets.UTF_8).size
         return try {
             db.beginTransaction()
             val root = readRoot(db, requestId) ?: return LedgerTransition.REJECTED
             val attempt = readAttempt(db, requestId, generation) ?: return LedgerTransition.REJECTED
             if (root.state == rootState &&
                 attempt.state == attemptState &&
-                attempt.resultDigest == digest
+                attempt.resultDigest == digest &&
+                attempt.resultBytes == resultBytes
             ) {
                 db.setTransactionSuccessful()
                 return LedgerTransition.ALREADY_APPLIED
             }
             if (root.state != OperationRootState.ACTIVE) return LedgerTransition.REJECTED
-            if (attempt.state != SendAttemptState.DISPATCH_INTENT || attempt.resultDigest != digest) {
+            if (attempt.state != SendAttemptState.DISPATCH_INTENT ||
+                attempt.resultDigest != digest ||
+                attempt.resultBytes != resultBytes
+            ) {
                 return LedgerTransition.REJECTED
             }
             val attemptValues = ContentValues().apply {
