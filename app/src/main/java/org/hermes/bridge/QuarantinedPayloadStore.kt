@@ -198,6 +198,32 @@ internal class QuarantinedPayloadStore(
         }
     }
 
+    /**
+     * Rebind an existing payload to ledger metadata only when its exact bytes
+     * independently match the ledger-provided digest and length.
+     */
+    @Synchronized
+    fun bindExpectedLedgerResult(
+        requestId: String,
+        expectedDigest: String,
+        expectedByteLength: Int
+    ): Boolean {
+        if (!REQUEST_ID_PATTERN.matches(requestId) || expectedByteLength < 0) return false
+        return try {
+            if (requestId !in storedIds()) return false
+            val payload = preferences.getString(payloadKey(requestId), null) ?: return false
+            if (payload.toByteArray(Charsets.UTF_8).size != expectedByteLength ||
+                sha256Utf8Hex(payload) != expectedDigest
+            ) return false
+            preferences.edit()
+                .putString(digestKey(requestId), expectedDigest)
+                .putInt(byteLengthKey(requestId), expectedByteLength)
+                .commit()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /** True when the index is malformed or any indexed payload is missing. */
     @Synchronized
     fun hasIntegrityError(): Boolean = try {
