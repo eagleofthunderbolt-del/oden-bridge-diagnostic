@@ -277,3 +277,9 @@ Build the device-side tool layer as a small typed registry around the existing s
 - MainActivity requires a successful Copy result before enabling acknowledgement. The user then explicitly acknowledges the operation is still UNKNOWN; only after the ledger transaction succeeds does the archive record an acknowledgement flag and permit payload deletion. The archive store itself now requires both `exported=true` and `acknowledged=true` before deletion.
 - A crash between ledger acknowledgement, archive acknowledgement, and payload deletion is retryable: the root transition is idempotent, the archive remains until the store acknowledgement and deletion commits succeed, and the permanent tombstone remains regardless.
 - Added tests that acknowledgement frees unresolved capacity while preserving permanent replay identity, and that archive deletion requires both prior copy and acknowledgement.
+
+
+### Ledger DB version 2 and archive deletion enforcement
+- Bumped the SQLite ledger database to version 2 for `UNKNOWN_ACKNOWLEDGED`. The 1->2 upgrade is non-destructive: table layout and existing rows remain unchanged; only a state-schema metadata version is recorded. Downgrades remain explicitly unsupported.
+- Archive deletion now requires both `exported=true` and `acknowledged=true` in `QuarantinedPayloadStore`, not merely a UI button path. MainActivity records successful clipboard copy, verifies the archived payload against the SQLite result digest, commits the exact root acknowledgement, persists the archive acknowledgement, and only then deletes the payload.
+- Clipboard failure and export-recording failure are surfaced; the archive is retained. A crash after ledger acknowledgement but before archive acknowledgement/deletion is idempotently retryable: root acknowledgement returns ALREADY_APPLIED, and the payload remains until store acknowledgement and deletion succeed.
