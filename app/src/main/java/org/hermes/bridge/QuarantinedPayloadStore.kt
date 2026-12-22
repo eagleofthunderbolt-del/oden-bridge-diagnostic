@@ -103,6 +103,17 @@ internal class QuarantinedPayloadStore(
     }
 
     @Synchronized
+    fun isExported(requestId: String): Boolean {
+        if (!REQUEST_ID_PATTERN.matches(requestId)) return false
+        return try {
+            requestId in storedIds() &&
+                preferences.getBoolean(exportedKey(requestId), false)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @Synchronized
     fun markExported(requestId: String): Boolean {
         if (!REQUEST_ID_PATTERN.matches(requestId)) return false
         return try {
