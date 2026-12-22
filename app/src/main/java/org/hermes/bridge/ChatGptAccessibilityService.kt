@@ -987,127 +987,22 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val tool = action.tool.name
         val requestId = action.requestId
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        if (tool == "CONFIRM_NOT_SENT") {
-            val recoveryIds = prefs.getString("processed_action_ids", "").orEmpty()
-                .split(",").filter { it.isNotBlank() }.toSet()
-            if (requestId in recoveryIds || isAssistantGenerating()) return
-
-            val targetId = action.targetId.orEmpty()
-            val pendingId = prefs.getString("pending_action_id", null)
-            val pendingTool = prefs.getString("pending_action_tool", null)
-            val pendingStage = prefs.getString("pending_action_stage", null)
-            val verification = prefs.getString("pending_action_verification_state", null)
-            val result = prefs.getString("pending_action_result", null)
-            if (!canConfirmNotSentRecovery(
-                    targetId, pendingId, pendingTool, pendingStage, verification
-                ) || result.isNullOrBlank()
-            ) {
-                val rejectionReason = if (pendingStage == "SEND_ATTEMPTED" ||
-                    verification == "UNCERTAIN") {
-                    "DISPATCH_ALREADY_ATTEMPTED"
-                } else {
-                    "PENDING_STATE_MISMATCH"
-                }
-                recordEvent(System.currentTimeMillis(), "ACTION_RECOVERY_REJECTED",
-                    CHATGPT_PACKAGE, "id=" + requestId + " target=" + targetId +
-                        " reason=" + rejectionReason)
-                return
-            }
-
-            val root = findChatGptRoot()
-            if (root == null || root.packageName?.toString() != CHATGPT_PACKAGE) {
-                root?.recycle()
-                recordEvent(System.currentTimeMillis(), "ACTION_RECOVERY_WAITING",
-                    CHATGPT_PACKAGE, "id=" + requestId + " reason=CHATGPT_ROOT_UNAVAILABLE")
-                return
-            }
-            val composer = findNode(root) { it.isEditable }
-            if (composer == null) {
-                recordEvent(System.currentTimeMillis(), "ACTION_RECOVERY_WAITING",
-                    CHATGPT_PACKAGE, "id=" + requestId + " reason=COMPOSER_NOT_FOUND")
-                return
-            }
-            val draft = try { composer.text?.toString().orEmpty() }
-                finally { composer.recycle() }
-
-            when (classifyPendingRecoveryDraft(draft, result)) {
-                PendingRecoveryDraftState.BLOCKED -> {
-                    prefs.edit()
-                        .putString("pending_action_stage", "BLOCKED_USER_DRAFT")
-                        .putString("pending_action_verification_state", "BLOCKED_BY_USER_DRAFT")
-                        .apply()
-                    recordEvent(System.currentTimeMillis(), "ACTION_RECOVERY_BLOCKED",
-                        CHATGPT_PACKAGE, "id=" + requestId +
-                            " reason=USER_DRAFT_PRESERVED pending_result_preserved=true")
-                    return
-                }
-                PendingRecoveryDraftState.INSERT -> {
-                    val freshRoot = findChatGptRoot()
-                    if (freshRoot == null || freshRoot.packageName?.toString() != CHATGPT_PACKAGE) {
-                        freshRoot?.recycle()
-                        recordEvent(System.currentTimeMillis(), "ACTION_RECOVERY_WAITING",
-                            CHATGPT_PACKAGE, "id=" + requestId + " reason=CHATGPT_ROOT_CHANGED")
-                        return
-                    }
-                    val freshComposer = findNode(freshRoot) { it.isEditable }
-                    if (freshComposer == null) {
-                        recordEvent(System.currentTimeMillis(), "ACTION_RECOVERY_WAITING",
-                            CHATGPT_PACKAGE, "id=" + requestId + " reason=COMPOSER_DISAPPEARED")
-                        return
-                    }
-                    var freshState = PendingRecoveryDraftState.BLOCKED
-                    val insertedOrPresent = try {
-                        val freshDraft = freshComposer.text?.toString().orEmpty()
-                        freshState = classifyPendingRecoveryDraft(freshDraft, result)
-                        when (freshState) {
-                            PendingRecoveryDraftState.INSERT -> {
-                                val args = Bundle().apply {
-                                    putCharSequence(
-                                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                                        result
-                                    )
-                                }
-                                freshComposer.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                            }
-                            PendingRecoveryDraftState.ALREADY_PRESENT -> true
-                            PendingRecoveryDraftState.BLOCKED -> false
-                        }
-                    } finally {
-                        freshComposer.recycle()
-                    }
-                    if (freshState == PendingRecoveryDraftState.BLOCKED) {
-                        prefs.edit()
-                            .putString("pending_action_stage", "BLOCKED_USER_DRAFT")
-                            .putString("pending_action_verification_state", "BLOCKED_BY_USER_DRAFT")
-                            .apply()
-                        recordEvent(System.currentTimeMillis(), "ACTION_RECOVERY_BLOCKED",
-                            CHATGPT_PACKAGE, "id=" + requestId +
-                                " reason=USER_DRAFT_CHANGED_DURING_RECOVERY")
-                        return
-                    }
-                    if (!insertedOrPresent) {
-                        recordEvent(System.currentTimeMillis(), "ACTION_RECOVERY_WAITING",
-                            CHATGPT_PACKAGE, "id=" + requestId + " reason=RESTORE_FAILED")
-                        return
-                    }
-                }
-                PendingRecoveryDraftState.ALREADY_PRESENT -> Unit
-            }
-
-            prefs.edit()
-                .putString("pending_action_stage", "DRAFT_SET")
-                .putString("pending_action_verification_state", "NOT_SENT_CONFIRMED_BY_USER")
-                .putInt("pending_action_retry_count", 0)
-                .remove("pending_action_submit_time")
-                .apply()
-            rememberProcessedAction(requestId)
-            recordEvent(System.currentTimeMillis(), "ACTION_SEND_RECOVERY_CONFIRMED_NOT_SENT",
-                CHATGPT_PACKAGE, "id=" + requestId + " target=" + targetId +
-                    " saved_result_restored=true user_confirmation=true")
-            schedulePendingSend(350L)
+        if (tool == OdinTool.CONFIRM_NOT_SENT.name) {
+            val identity = markerOperationIdentity(requestId, tool, action.targetId) ?: return
+            val outcome = operationLedger?.recordRejectedCommand(identity, System.currentTimeMillis())
+                ?: LedgerTransition.STORAGE_ERROR
+            recordEvent(System.currentTimeMillis(), "ACTION_RECOVERY_REJECTED",
+                CHATGPT_PACKAGE, "id=" + requestId + " target=" + action.targetId.orEmpty() +
+                    " reason=ONE_SHOT_RECOVERY_NOT_ENABLED ledger=" + outcome.name)
             return
         }
         if (tool == "UPDATE_SELF") {
+            val identity = markerOperationIdentity(requestId, tool) ?: return
+            if (!reserveLedgerOperation(identity)) {
+                recordEvent(System.currentTimeMillis(), "UPDATER_CHECK_BLOCKED", CHATGPT_PACKAGE,
+                    "id=" + requestId + " reason=LEDGER_ADMISSION_DENIED")
+                return
+            }
             val processedIds = prefs.getString("processed_action_ids", "").orEmpty()
                 .split(",").filter { it.isNotBlank() }.toMutableSet()
             if (requestId in processedIds ||
