@@ -182,6 +182,51 @@ class ContextHandoffLedgerRecoveryTest {
         reopened.close()
     }
 
+    @Test
+    fun orphanContextWithCommittedLedgerButNoPendingEnvelopeCanRebindAfterRestart() {
+        val name = "context_orphan_after_ledger.db"
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val ledger = newLedger(name)
+        val snapshot = "visible context snapshot"
+        val requestId = "resume-odin-4"
+        val operation = identity(requestId, snapshot)
+        val continuation = "resume-odin\\n\\n$snapshot"
+
+        assertTrue(prefs.edit()
+            .putBoolean("context_handoff_pending", true)
+            .putBoolean("context_handoff_action_clicked", true)
+            .putString("context_handoff_request_id", requestId)
+            .putString("context_handoff_snapshot", snapshot)
+            .commit())
+        assertEquals(LedgerAdmission.CREATED, ledger.reserveOperation(operation, 10L))
+        assertEquals(LedgerTransition.APPLIED, ledger.stageInitialAttempt(operation, continuation, 11L))
+        ledger.close()
+
+        // Startup sees the stable request ID and must idempotently bind the already
+        // committed ledger operation rather than creating a second root or attempt.
+        val reopened = OperationLedger(context, name)
+        databaseNames += name
+        assertTrue(reopened.bootstrapLegacyState("", "", null, 12L))
+        assertEquals(LedgerAdmission.ALREADY_EXISTS, reopened.reserveOperation(operation, 13L))
+        assertEquals(
+            LedgerTransition.ALREADY_APPLIED,
+            reopened.stageInitialAttempt(operation, continuation, 14L)
+        )
+        val root = reopened.snapshot(requestId)!!
+        assertTrue(reopened.matchesSavedResult(requestId, continuation))
+        assertEquals(1, root.attemptGeneration)
+        assertTrue(prefs.edit()
+            .putString("pending_action_id", requestId)
+            .putString("pending_action_result", continuation)
+            .putString("pending_action_tool", "CONTEXT_RESUME")
+            .putString("pending_action_semantic_reference", operation.semanticReference)
+            .putString("pending_action_identity_digest", root.identityDigest)
+            .putInt("pending_action_attempt_generation", root.attemptGeneration!!)
+            .putString("pending_action_stage", "WAITING_NEW_CHAT")
+            .commit())
+        reopened.close()
+    }
+
     private companion object {
         const val PREFS = "context_handoff_ledger_test"
     }
