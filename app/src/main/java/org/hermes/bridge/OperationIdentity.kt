@@ -14,6 +14,7 @@ import java.security.MessageDigest
 internal enum class OperationOrigin(val wireValue: String) {
     MARKER("marker"),
     HEARTBEAT("heartbeat"),
+    UPDATER("updater"),
     CONTEXT_HANDOFF("context_handoff")
 }
 
@@ -56,6 +57,9 @@ internal data class OperationIdentity(
             OperationOrigin.HEARTBEAT ->
                 operationType == "HEARTBEAT" && toolName == "HEARTBEAT" &&
                     targetId == null && semanticReference?.matches(HEARTBEAT_REFERENCE_PATTERN) == true
+            OperationOrigin.UPDATER ->
+                operationType == "UPDATE_REPORT" && toolName == "UPDATE_SELF_POST" &&
+                    targetId == null && semanticReference?.matches(UPDATER_PARENT_PATTERN) == true
             OperationOrigin.CONTEXT_HANDOFF ->
                 operationType == "CONTEXT_RESUME" && toolName == "CONTEXT_RESUME" &&
                     targetId == null && !semanticReference.isNullOrBlank()
@@ -87,6 +91,7 @@ internal data class OperationIdentity(
         val REQUEST_ID_PATTERN = Regex("[A-Za-z0-9_-]{1,64}")
         val STABLE_TOKEN_PATTERN = Regex("[A-Z0-9_]{1,40}")
         val HEARTBEAT_REFERENCE_PATTERN = Regex("due-slot:[0-9]{1,20}")
+        val UPDATER_PARENT_PATTERN = Regex("parent:[A-Za-z0-9_-]{1,64}")
         val DOMAIN_SEPARATOR = "ODIN_OPERATION_IDENTITY".toByteArray(Charsets.US_ASCII)
     }
 }
