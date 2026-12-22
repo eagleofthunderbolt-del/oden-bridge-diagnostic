@@ -1,0 +1,77 @@
+package org.hermes.bridge
+
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.security.MessageDigest
+
+/**
+ * Stable producer namespace for operations entering the shared pending/send pipeline.
+ *
+ * Callback phases are deliberately not origins: an UPDATE_SELF callback continues
+ * the marker operation that created it, and a context handoff that transfers an
+ * existing result preserves that result's original identity.
+ */
+internal enum class OperationOrigin(val wireValue: String) {
+    MARKER("marker"),
+    HEARTBEAT("heartbeat"),
+    CONTEXT_HANDOFF("context_handoff")
+}
+
+/**
+ * Immutable semantic identity for one operation root.
+ *
+ * requestId is the primary key and is intentionally excluded from the digest.
+ * Nullable fields are encoded with a presence byte, so null and empty are distinct.
+ * All strings are UTF-8 length-prefixed to avoid delimiter ambiguity.
+ */
+internal data class OperationIdentity(
+    val requestId: String,
+    val origin: OperationOrigin,
+    val operationType: String,
+    val toolName: String,
+    val targetId: String? = null,
+    val semanticReference: String? = null,
+    val schemaVersion: Int = CURRENT_SCHEMA_VERSION
+) {
+    init {
+        require(REQUEST_ID_PATTERN.matches(requestId)) { "Invalid operation request ID" }
+        require(operationType.isNotBlank()) { "Operation type must not be blank" }
+        require(toolName.isNotBlank()) { "Tool name must not be blank" }
+        require(schemaVersion > 0) { "Identity schema version must be positive" }
+    }
+
+    fun digestHex(): String {
+        val encoded = ByteArrayOutputStream().use { bytes ->
+            DataOutputStream(bytes).use { output ->
+                output.write(DOMAIN_SEPARATOR)
+                output.writeInt(schemaVersion)
+                output.writeUtf8(origin.wireValue)
+                output.writeUtf8(operationType)
+                output.writeUtf8(toolName)
+                output.writeNullableUtf8(targetId)
+                output.writeNullableUtf8(semanticReference)
+            }
+            bytes.toByteArray()
+        }
+        return MessageDigest.getInstance("SHA-256")
+            .digest(encoded)
+            .joinToString(separator = "") { byte -> "%02x".format(byte) }
+    }
+
+    private companion object {
+        const val CURRENT_SCHEMA_VERSION = 1
+        val REQUEST_ID_PATTERN = Regex("[A-Za-z0-9_-]{1,64}")
+        val DOMAIN_SEPARATOR = "ODIN_OPERATION_IDENTITY".toByteArray(Charsets.US_ASCII)
+    }
+}
+
+private fun DataOutputStream.writeUtf8(value: String) {
+    val bytes = value.toByteArray(Charsets.UTF_8)
+    writeInt(bytes.size)
+    write(bytes)
+}
+
+private fun DataOutputStream.writeNullableUtf8(value: String?) {
+    writeBoolean(value != null)
+    if (value != null) writeUtf8(value)
+}
