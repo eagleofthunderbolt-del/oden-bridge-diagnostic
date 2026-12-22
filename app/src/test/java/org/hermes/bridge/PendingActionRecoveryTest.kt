@@ -27,6 +27,34 @@ class PendingActionRecoveryTest {
     }
 
     @Test
+    fun preparedContextCannotRewindDispatchOrTerminalAttempt() {
+        assertTrue(isPreparedContextAttemptEligible(
+            OperationRootState.ACTIVE, SendAttemptState.STAGED_NOT_DISPATCHED, 2, 1
+        ))
+        assertTrue(isPreparedContextAttemptEligible(
+            OperationRootState.ACTIVE, SendAttemptState.STAGED_NOT_DISPATCHED, 1, 1
+        ))
+        assertTrue(isPreparedContextAttemptEligible(
+            OperationRootState.RESERVED, null, null, -1
+        ))
+        assertFalse(isPreparedContextAttemptEligible(
+            OperationRootState.ACTIVE, SendAttemptState.DISPATCH_INTENT, 2, 1
+        ))
+        assertFalse(isPreparedContextAttemptEligible(
+            OperationRootState.ACTIVE, SendAttemptState.UNKNOWN, 2, 1
+        ))
+        assertFalse(isPreparedContextAttemptEligible(
+            OperationRootState.ACTIVE, SendAttemptState.VERIFIED, 2, 1
+        ))
+        assertFalse(isPreparedContextAttemptEligible(
+            OperationRootState.VERIFIED_TERMINAL, SendAttemptState.VERIFIED, 2, 1
+        ))
+        assertFalse(isPreparedContextAttemptEligible(
+            OperationRootState.ACTIVE, SendAttemptState.STAGED_NOT_DISPATCHED, 3, 1
+        ))
+    }
+
+    @Test
     fun byteIdenticalReplacementAttemptCannotReuseQueuedGeneration() {
         assertTrue(isCapturedAttemptGenerationCurrent(4, 4))
         assertFalse(isCapturedAttemptGenerationCurrent(4, 5))
