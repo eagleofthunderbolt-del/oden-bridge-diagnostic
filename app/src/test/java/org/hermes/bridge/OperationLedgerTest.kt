@@ -167,6 +167,11 @@ class OperationLedgerTest {
                 beforeResult, 1_000L, 900L
             )
         )
+        val attestedEventTime = beforeLedger.readableDatabase.rawQuery(
+            "SELECT created_at FROM callback_events WHERE root_request_id=? AND phase=?",
+            arrayOf(beforeOperation.requestId, "USER_ATTESTED_DELIVERY")
+        ).use { cursor -> cursor.moveToFirst(); cursor.getLong(0) }
+        assertEquals(1_001L, attestedEventTime)
         sampledTime = 1_003L
         assertEquals(
             LedgerTransition.ALREADY_APPLIED,
