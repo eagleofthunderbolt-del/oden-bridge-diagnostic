@@ -222,6 +222,16 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 return
             }
         }
+        // If the active pending envelope vanished but SQLite still records a
+        // dispatched attempt, the original payload bytes cannot be reconstructed
+        // from the ledger's digest-only record. Keep the service closed rather than
+        // silently orphaning the attempt or admitting unrelated send/attestation work.
+        if (legacyPending == null && ledger.hasActiveDispatchedAttemptWithoutEnvelope()) {
+            recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                "reason=ACTIVE_DISPATCHED_ROOT_WITHOUT_PENDING_ENVELOPE resend=false verification=false attestation=false")
+            ledger.close()
+            return
+        }
         if (legacyPending != null && legacyPending.stage != "WAITING_NEW_CHAT" &&
             legacyPending.stage != "SEND_ATTEMPTED"
         ) {
