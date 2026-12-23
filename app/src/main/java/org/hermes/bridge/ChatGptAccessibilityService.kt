@@ -657,21 +657,32 @@ class ChatGptAccessibilityService : AccessibilityService() {
             } else if (prefs.getString("pending_action_stage", "") == "SEND_ATTEMPTED") {
                 val pendingId = prefs.getString("pending_action_id", null)
                 if (prefs.getString("pending_action_verification_state", "") == "UNCERTAIN") {
-                    val submittedAt = prefs.getLong("pending_action_submit_time", 0L)
                     val now = System.currentTimeMillis()
-                    if (isUncertainReviewScheduleEligible(submittedAt, now)) {
-                        val remaining = (UNCERTAIN_ACTION_TTL_MS - (now - submittedAt))
-                            .coerceAtLeast(0L)
-                        pendingId?.let { scheduleUncertainPendingReview(it, remaining) }
+                    val startupSnapshot = pendingId?.let { operationLedger?.snapshot(it) }
+                    if (pendingId != null &&
+                        isActiveDispatchVerificationScheduleEligible(startupSnapshot, now)
+                    ) {
+                        val durableDispatchAt = startupSnapshot?.dispatchIntentAt ?: 0L
+                        if (prefs.getLong("pending_action_submit_time", 0L) != durableDispatchAt) {
+                            val projected = prefs.edit()
+                                .putLong("pending_action_submit_time", durableDispatchAt)
+                                .commit()
+                            if (!projected) {
+                                recordEvent(now, "ACTION_DISPATCH_T0_PROJECTION_FAILED", CHATGPT_PACKAGE,
+                                    "id=" + pendingId + " ledger_t0_authoritative=true startup=true")
+                            }
+                        }
+                        val elapsed = (now - durableDispatchAt).coerceAtLeast(0L)
+                        val remaining = if (elapsed >= UNCERTAIN_ACTION_TTL_MS) 60_000L
+                            else (UNCERTAIN_ACTION_TTL_MS - elapsed).coerceAtLeast(1000L)
+                        scheduleUncertainPendingReview(pendingId, remaining)
                     } else {
-                        // No trustworthy T0 means no deadline can be established. The
-                        // startup reconciliation above already attempted immediate
-                        // quarantine. If that durable transition failed, retain the
-                        // payload and stop all timer-driven verification/attestation work.
+                        // No trustworthy durable T0 means no deadline can be established.
+                        // Retain the payload and stop timer-driven verification/attestation.
                         recordEvent(now, "ACTION_UNTIMED_DISPATCH_REVIEW_BLOCKED",
                             CHATGPT_PACKAGE,
                             "id=" + (pendingId ?: "") +
-                                " reason=NO_TRUSTWORTHY_T0 timer_scheduled=false resend=false attestation=false")
+                                " reason=LEDGER_DISPATCH_AUTHORITY_UNAVAILABLE timer_scheduled=false resend=false attestation=false")
                     }
                 } else {
                     // A legacy SEND_ATTEMPTED record may have crossed the click boundary.
@@ -967,17 +978,21 @@ class ChatGptAccessibilityService : AccessibilityService() {
             !ledger.matchesSavedResult(requestId, result)
         ) return false
         val generation = snapshot.attemptGeneration ?: return false
+        val transitionAt = System.currentTimeMillis()
+        if (!isActiveDispatchVerificationScheduleEligible(snapshot, transitionAt)) return false
+        val dispatchIntentAt = snapshot.dispatchIntentAt ?: return false
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (prefs.getString("pending_action_identity_digest", null) != snapshot.identityDigest ||
             prefs.getInt("pending_action_attempt_generation", -1) != generation
         ) return false
         val transition = ledger.markAwaitingUserConfirmation(
-            requestId, snapshot.identityDigest, generation, result, System.currentTimeMillis()
+            requestId, snapshot.identityDigest, generation, result, transitionAt
         )
         if (transition != LedgerTransition.APPLIED &&
             transition != LedgerTransition.ALREADY_APPLIED
         ) return false
         val projectionSaved = prefs.edit()
+            .putLong("pending_action_submit_time", dispatchIntentAt)
             .putString("pending_action_verification_state", "AWAITING_USER_CONFIRMATION")
             .commit()
         val awaitingAt = System.currentTimeMillis()
@@ -985,8 +1000,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             CHATGPT_PACKAGE, "id=" + requestId +
                 " exact_result_visible=true composer_empty=true destination_attestation_required=true" +
                 " preference_projection_saved=" + projectionSaved)
-        val submittedAt = prefs.getLong("pending_action_submit_time", 0L)
-        val elapsed = if (submittedAt > 0L) (awaitingAt - submittedAt).coerceAtLeast(0L) else 0L
+        val elapsed = (awaitingAt - dispatchIntentAt).coerceAtLeast(0L)
         if (!projectionSaved) {
             recordEvent(awaitingAt, "ACTION_USER_ATTESTATION_PROJECTION_FAILED", CHATGPT_PACKAGE,
                 "id=" + requestId + " ledger_state_authoritative=true pending_preserved=true")
@@ -1363,15 +1377,74 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val requestId = prefs.getString("pending_action_id", null) ?: return
         val result = prefs.getString("pending_action_result", null) ?: return
         val stage = prefs.getString("pending_action_stage", "") ?: ""
-        val submittedAt = prefs.getLong("pending_action_submit_time", 0L)
+        var submittedAt = prefs.getLong("pending_action_submit_time", 0L)
         val currentAttempt = operationLedger?.snapshot(requestId)
-        if (currentAttempt?.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION) {
-            val now = System.currentTimeMillis()
-            val elapsed = if (submittedAt > 0L) {
-                (now - submittedAt).coerceAtLeast(0L)
+        val now = System.currentTimeMillis()
+        if (currentAttempt == null) {
+            // SharedPreferences cannot authorize verification when the durable
+            // operation snapshot is unavailable. This may mean a missing root or
+            // a transient database read failure; either way, do not infer state.
+            recordEvent(now, "ACTION_VERIFICATION_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + requestId +
+                    " reason=LEDGER_SNAPSHOT_UNAVAILABLE pending_preserved=true timer_scheduled=false resend=false attestation=false")
+            return
+        }
+        if (currentAttempt != null &&
+            requiresFailClosedUntimedDispatchRecovery(currentAttempt, now)
+        ) {
+            // Apply the untimed-dispatch rule to both durable dispatched states.
+            // DISPATCH_INTENT must not fall through to the legacy preference-timed
+            // review loop while awaiting the confirmation transition.
+            val markedUncertain = prefs.edit()
+                .remove("pending_action_submit_time")
+                .putString("pending_action_verification_state", "UNCERTAIN")
+                .commit()
+            if (markedUncertain) {
+                quarantineUncertainPendingAction(
+                    requestId,
+                    prefs.getString("pending_action_tool", "DEVICE_TIME") ?: "DEVICE_TIME",
+                    stage,
+                    0L,
+                    now
+                )
             } else {
-                UNCERTAIN_ACTION_TTL_MS
+                recordEvent(now, "ACTION_UNTIMED_DISPATCH_REVIEW_BLOCKED",
+                    CHATGPT_PACKAGE,
+                    "id=" + requestId +
+                        " reason=UNCERTAIN_STATE_COMMIT_FAILED timer_scheduled=false resend=false attestation=false")
             }
+            return
+        }
+        if (!isActiveDispatchVerificationScheduleEligible(currentAttempt, now)) {
+            // The timer may have been admitted before a concurrent terminal or
+            // pre-dispatch transition. Revalidate durable state at execution time.
+            recordEvent(now, "ACTION_VERIFICATION_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + requestId +
+                    " reason=LEDGER_NOT_ACTIVE_DISPATCHED pending_preserved=true timer_scheduled=false resend=false attestation=false")
+            return
+        }
+        if (currentAttempt != null &&
+            (currentAttempt.attemptState == SendAttemptState.DISPATCH_INTENT ||
+                currentAttempt.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION) &&
+            currentAttempt.dispatchIntentAt != null && currentAttempt.dispatchIntentAt > 0L
+        ) {
+            val durableDispatchAt = currentAttempt.dispatchIntentAt
+            if (submittedAt != durableDispatchAt) {
+                if (prefs.edit().putLong("pending_action_submit_time", durableDispatchAt).commit()) {
+                    submittedAt = durableDispatchAt
+                } else {
+                    recordEvent(now, "ACTION_DISPATCH_T0_PROJECTION_FAILED", CHATGPT_PACKAGE,
+                        "id=" + requestId + " ledger_t0_authoritative=true review_uses_ledger=true")
+                }
+                // SQLite remains authoritative even if the preference projection
+                // cannot be repaired. Keep the local value aligned with durable T0
+                // so this pass can schedule a review without trusting stale prefs.
+                submittedAt = durableDispatchAt
+            }
+        }
+        if (currentAttempt?.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION) {
+            val durableDispatchAt = currentAttempt.dispatchIntentAt ?: 0L
+            val elapsed = (now - durableDispatchAt).coerceAtLeast(0L)
             if (elapsed >= UNCERTAIN_ACTION_TTL_MS) {
                 val markedUncertain = prefs.edit()
                     .putString("pending_action_verification_state", "UNCERTAIN")
@@ -1381,7 +1454,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
                         requestId,
                         prefs.getString("pending_action_tool", "DEVICE_TIME") ?: "DEVICE_TIME",
                         stage,
-                        submittedAt,
+                        durableDispatchAt,
                         now
                     )
                     if (prefs.getString("pending_action_id", null) == requestId &&
@@ -2875,8 +2948,16 @@ class ChatGptAccessibilityService : AccessibilityService() {
     private fun schedulePendingVerification(id: String, delayMs: Long) {
         if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val scheduledAt = System.currentTimeMillis()
+        val snapshot = operationLedger?.snapshot(id)
+        if (!isActiveDispatchVerificationScheduleEligible(snapshot, scheduledAt)) {
+            recordEvent(scheduledAt, "ACTION_SEND_VERIFY_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + id +
+                    " reason=LEDGER_DISPATCH_AUTHORITY_UNAVAILABLE timer_scheduled=false")
+            return
+        }
         val awaitingInLedger =
-            operationLedger?.snapshot(id)?.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION
+            snapshot?.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION
         if (prefs.getString("pending_action_id", null) != id ||
             prefs.getString("pending_action_stage", "") != "SEND_ATTEMPTED" ||
             (prefs.getString("pending_action_verification_state", "") == "UNCERTAIN" &&
@@ -2899,10 +2980,18 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 prefs.getString("pending_action_id", null) != id ||
                 prefs.getString("pending_action_stage", "") != "SEND_ATTEMPTED") return@Runnable
             if (prefs.getString("pending_action_verification_state", "") == "UNCERTAIN") {
-                val submittedAt = prefs.getLong("pending_action_submit_time", 0L)
-                val elapsed = if (submittedAt > 0L) System.currentTimeMillis() - submittedAt else 0L
+                val reviewAt = System.currentTimeMillis()
+                val durableSnapshot = operationLedger?.snapshot(id)
+                if (!isActiveDispatchVerificationScheduleEligible(durableSnapshot, reviewAt)) {
+                    recordEvent(reviewAt, "ACTION_UNCERTAIN_REVIEW_BLOCKED", CHATGPT_PACKAGE,
+                        "id=" + id +
+                            " reason=LEDGER_DISPATCH_AUTHORITY_UNAVAILABLE timer_scheduled=false")
+                    return@Runnable
+                }
+                val durableDispatchAt = durableSnapshot?.dispatchIntentAt ?: return@Runnable
+                val elapsed = (reviewAt - durableDispatchAt).coerceAtLeast(0L)
                 val delay = if (elapsed >= UNCERTAIN_ACTION_TTL_MS) 60_000L
-                    else UNCERTAIN_ACTION_TTL_MS - elapsed
+                    else (UNCERTAIN_ACTION_TTL_MS - elapsed).coerceAtLeast(1000L)
                 scheduleUncertainPendingReview(id, delay)
                 return@Runnable
             }
@@ -2929,6 +3018,16 @@ class ChatGptAccessibilityService : AccessibilityService() {
     private fun scheduleUncertainPendingReview(id: String, delayMs: Long) {
         if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val scheduledAt = System.currentTimeMillis()
+        if (!isActiveDispatchVerificationScheduleEligible(
+                operationLedger?.snapshot(id), scheduledAt
+            )
+        ) {
+            recordEvent(scheduledAt, "ACTION_UNCERTAIN_REVIEW_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + id +
+                    " reason=LEDGER_DISPATCH_AUTHORITY_UNAVAILABLE timer_scheduled=false")
+            return
+        }
         if (prefs.getString("pending_action_id", null) != id ||
             prefs.getString("pending_action_stage", "") != "SEND_ATTEMPTED" ||
             prefs.getString("pending_action_verification_state", "") != "UNCERTAIN"
