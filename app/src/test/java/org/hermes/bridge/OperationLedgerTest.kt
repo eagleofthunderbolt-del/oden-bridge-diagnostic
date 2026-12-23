@@ -158,8 +158,8 @@ class OperationLedgerTest {
                 beforeOperation.requestId, beforeOperation.digestHex(), 1, beforeResult, 103L
             )
         )
-        // T0 is 102; a 900ms TTL expires at 1002. Caller timestamps cannot
-        // extend the deadline because the ledger reads T0 from SQLite.
+        // T0 is 102; a 900ms TTL expires at 1002. The deadline is derived
+        // only from SQLite T0 and the transaction-local clock.
         assertEquals(
             LedgerTransition.APPLIED,
             beforeLedger.markUserAttestedDelivery(
