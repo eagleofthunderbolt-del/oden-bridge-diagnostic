@@ -1250,7 +1250,7 @@ internal class OperationLedger(
                     SendAttemptState.AWAITING_USER_CONFIRMATION.name,
                     recoveredRequestId ?: "",
                     recoveredDigest ?: "",
-                    recoveredBytes ?: -1
+                    recoveredBytes?.toString() ?: "-1"
                 )
             ).use { cursor -> cursor.moveToFirst() }
         } catch (_: Exception) {
