@@ -259,6 +259,29 @@ class OperationLedgerTest {
     }
 
     @Test
+    fun missingDispatchTimestampRequiresFailClosedRecovery() {
+        val dispatchIntent = OperationLedgerSnapshot(
+            requestId = "untimed-dispatch",
+            identityDigest = "a".repeat(64),
+            rootState = OperationRootState.ACTIVE,
+            resultDigest = "b".repeat(64),
+            resultBytes = 10,
+            attemptGeneration = 1,
+            attemptState = SendAttemptState.DISPATCH_INTENT
+        )
+        assertTrue(requiresFailClosedUntimedDispatchRecovery(dispatchIntent))
+        assertTrue(requiresFailClosedUntimedDispatchRecovery(
+            dispatchIntent.copy(attemptState = SendAttemptState.AWAITING_USER_CONFIRMATION)
+        ))
+        assertFalse(requiresFailClosedUntimedDispatchRecovery(
+            dispatchIntent.copy(dispatchIntentAt = 1234L)
+        ))
+        assertFalse(requiresFailClosedUntimedDispatchRecovery(
+            dispatchIntent.copy(rootState = OperationRootState.QUARANTINED_UNKNOWN)
+        ))
+    }
+
+    @Test
     fun versionOneSqliteLedgerUpgradesNonDestructivelyToVersionFour() {
         val name = "ledger_v1_to_v4_migration.db"
         context.deleteDatabase(name)
