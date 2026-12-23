@@ -64,6 +64,17 @@ internal data class OperationLedgerSnapshot(
     val dispatchIntentAt: Long? = null
 )
 
+/** Missing T0 makes the original attestation deadline unknowable; recovery must fail closed. */
+internal fun requiresFailClosedUntimedDispatchRecovery(
+    snapshot: OperationLedgerSnapshot
+): Boolean =
+    snapshot.rootState == OperationRootState.ACTIVE &&
+        snapshot.attemptState in setOf(
+            SendAttemptState.DISPATCH_INTENT,
+            SendAttemptState.AWAITING_USER_CONFIRMATION
+        ) &&
+        (snapshot.dispatchIntentAt ?: 0L) <= 0L
+
 /**
  * Durable identity and dispatch ledger for the shared pending/send pipeline.
  *
