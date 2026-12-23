@@ -75,7 +75,8 @@ internal class OperationLedger(
     private val databaseName: String = DATABASE_NAME,
     private val maxPermanentIdentities: Int = MAX_PERMANENT_IDENTITIES,
     private val maxIdentityBytes: Long = MAX_IDENTITY_BYTES,
-    private val maxUnresolvedRoots: Int = MAX_UNRESOLVED_ROOTS
+    private val maxUnresolvedRoots: Int = MAX_UNRESOLVED_ROOTS,
+    private val clock: () -> Long = { System.currentTimeMillis() }
 ) : SQLiteOpenHelper(context.applicationContext, databaseName, null, DATABASE_VERSION) {
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -925,7 +926,7 @@ internal class OperationLedger(
             // Enforce the original submit-time deadline in the same transaction
             // that records the terminal user attestation. Idempotent reads of an
             // already committed attestation remain valid after the deadline.
-            val attestedAt = System.currentTimeMillis()
+            val attestedAt = clock()
             if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) return LedgerTransition.REJECTED
             val root = readRoot(db, requestId) ?: return LedgerTransition.REJECTED
             if (root.identityDigest != identityDigest) return LedgerTransition.IDENTITY_CONFLICT
