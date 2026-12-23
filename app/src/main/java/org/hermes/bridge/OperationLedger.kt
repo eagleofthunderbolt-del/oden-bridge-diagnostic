@@ -60,8 +60,21 @@ internal data class OperationLedgerSnapshot(
     val resultDigest: String?,
     val resultBytes: Int,
     val attemptGeneration: Int?,
-    val attemptState: SendAttemptState?
+    val attemptState: SendAttemptState?,
+    val dispatchIntentAt: Long? = null
 )
+
+/** Missing T0 makes the original attestation deadline unknowable; recovery must fail closed. */
+internal fun requiresFailClosedUntimedDispatchRecovery(
+    snapshot: OperationLedgerSnapshot,
+    now: Long
+): Boolean {
+    val dispatchIntentAt = snapshot.dispatchIntentAt ?: 0L
+    return snapshot.rootState == OperationRootState.ACTIVE &&
+        (snapshot.attemptState == SendAttemptState.DISPATCH_INTENT ||
+            snapshot.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION) &&
+        (dispatchIntentAt <= 0L || dispatchIntentAt > now)
+}
 
 /**
  * Durable identity and dispatch ledger for the shared pending/send pipeline.
@@ -113,6 +126,7 @@ internal class OperationLedger(
                 result_bytes INTEGER NOT NULL,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
+                dispatch_intent_at INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY(request_id, generation),
                 FOREIGN KEY(request_id) REFERENCES operations(request_id) ON DELETE RESTRICT
             )
@@ -148,9 +162,16 @@ internal class OperationLedger(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion in 1..2 && newVersion == 3) {
-            // Version 3 adds user-attested delivery and its pre-attestation attempt
-            // state. The table layout is unchanged; existing rows remain intact.
+        if (oldVersion in 1..3 && newVersion == 4) {
+            // Version 4 preserves the original dispatch-intent wall-clock timestamp
+            // independently of mutable attempt.updated_at. For v1-v3 rows still at
+            // DISPATCH_INTENT, updated_at is the original beginDispatch timestamp.
+            db.execSQL(
+                "ALTER TABLE send_attempts ADD COLUMN dispatch_intent_at INTEGER NOT NULL DEFAULT 0"
+            )
+            db.execSQL(
+                "UPDATE send_attempts SET dispatch_intent_at=updated_at WHERE state='DISPATCH_INTENT'"
+            )
             putMeta(db, META_STATE_SCHEMA_VERSION, STATE_SCHEMA_VERSION.toString())
             return
         }
@@ -759,6 +780,7 @@ internal class OperationLedger(
             val update = ContentValues().apply {
                 put("state", SendAttemptState.DISPATCH_INTENT.name)
                 put("updated_at", now)
+                put("dispatch_intent_at", now)
             }
             val changed = db.update(
                 TABLE_ATTEMPTS, update,
@@ -1157,13 +1179,16 @@ internal class OperationLedger(
             val root = readRoot(db, requestId) ?: return null
             val attempt = db.query(
                 TABLE_ATTEMPTS,
-                arrayOf("generation", "state"),
+                arrayOf("generation", "state", "dispatch_intent_at"),
                 "request_id=?",
                 arrayOf(requestId),
                 null, null, "generation DESC", "1"
             ).use { cursor ->
-                if (cursor.moveToFirst()) cursor.getInt(0) to SendAttemptState.valueOf(cursor.getString(1))
-                else null
+                if (cursor.moveToFirst()) Triple(
+                    cursor.getInt(0),
+                    SendAttemptState.valueOf(cursor.getString(1)),
+                    cursor.getLong(2)
+                ) else null
             }
             OperationLedgerSnapshot(
                 requestId = requestId,
@@ -1172,7 +1197,8 @@ internal class OperationLedger(
                 resultDigest = root.resultDigest,
                 resultBytes = root.resultBytes,
                 attemptGeneration = attempt?.first,
-                attemptState = attempt?.second
+                attemptState = attempt?.second,
+                dispatchIntentAt = attempt?.third?.takeIf { it > 0L }
             )
         } catch (_: Exception) {
             null
@@ -1374,7 +1400,7 @@ internal class OperationLedger(
 
     companion object {
         private const val DATABASE_NAME = "odin_operation_ledger.db"
-        private const val DATABASE_VERSION = 3
+        private const val DATABASE_VERSION = 4
         private const val TABLE_OPERATIONS = "operations"
         private const val TABLE_ATTEMPTS = "send_attempts"
         private const val TABLE_CALLBACK_EVENTS = "callback_events"
@@ -1383,7 +1409,7 @@ internal class OperationLedger(
         private const val META_MIGRATION_COMPLETED_AT = "legacy_migration_completed_at"
         private const val META_MIGRATION_ERROR = "legacy_migration_error"
         private const val META_STATE_SCHEMA_VERSION = "operation_state_schema_version"
-        private const val STATE_SCHEMA_VERSION = 3
+        private const val STATE_SCHEMA_VERSION = 4
         private const val USER_ATTESTED_DELIVERY_EVENT = "USER_ATTESTED_DELIVERY"
         private const val META_MIGRATION_BLOCKED_AT = "legacy_migration_blocked_at"
         private const val MIGRATION_PENDING = "PENDING"
