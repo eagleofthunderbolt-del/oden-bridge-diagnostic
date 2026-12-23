@@ -67,7 +67,7 @@ class OperationLedgerTest {
 
     @Test
     fun userAttestationIsDistinctTerminalAndAtomicallyBoundToExactAttempt() {
-        val ledger = newLedger("ledger_user_attested.db")
+        val ledger = newLedger("ledger_user_attested.db", clock = { 23L })
         val operation = identity("user-attested-1")
         val result = "ODIN_RESULT id=user-attested-1 tool=DEVICE_TIME"
         stageAndBegin(ledger, operation, result, 10L)
