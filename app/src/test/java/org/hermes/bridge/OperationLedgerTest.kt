@@ -97,8 +97,9 @@ class OperationLedgerTest {
         assertFalse(ledger.hasActiveDispatchedAttemptWithoutEnvelope())
         stageAndBegin(ledger, dispatch, dispatchResult, 10L)
         assertTrue(ledger.hasActiveDispatchedAttemptWithoutEnvelope())
-        assertFalse(ledger.hasActiveDispatchedAttemptWithoutEnvelope(dispatch.requestId, dispatchResult))
-        assertTrue(ledger.hasActiveDispatchedAttemptWithoutEnvelope(dispatch.requestId, "stale pending payload"))
+        assertFalse(ledger.hasActiveDispatchedAttemptWithoutEnvelope(dispatch.requestId, dispatchResult, 1))
+        assertTrue(ledger.hasActiveDispatchedAttemptWithoutEnvelope(dispatch.requestId, dispatchResult, 0))
+        assertTrue(ledger.hasActiveDispatchedAttemptWithoutEnvelope(dispatch.requestId, "stale pending payload", 1))
 
         val awaiting = identity("orphan-awaiting")
         val awaitingResult = "ODIN_RESULT id=orphan-awaiting"
