@@ -269,15 +269,18 @@ class OperationLedgerTest {
             attemptGeneration = 1,
             attemptState = SendAttemptState.DISPATCH_INTENT
         )
-        assertTrue(requiresFailClosedUntimedDispatchRecovery(dispatchIntent))
+        assertTrue(requiresFailClosedUntimedDispatchRecovery(dispatchIntent, 1000L))
         assertTrue(requiresFailClosedUntimedDispatchRecovery(
-            dispatchIntent.copy(attemptState = SendAttemptState.AWAITING_USER_CONFIRMATION)
+            dispatchIntent.copy(attemptState = SendAttemptState.AWAITING_USER_CONFIRMATION), 1000L
         ))
         assertFalse(requiresFailClosedUntimedDispatchRecovery(
-            dispatchIntent.copy(dispatchIntentAt = 1234L)
+            dispatchIntent.copy(dispatchIntentAt = 999L), 1000L
+        ))
+        assertTrue(requiresFailClosedUntimedDispatchRecovery(
+            dispatchIntent.copy(dispatchIntentAt = 1001L), 1000L
         ))
         assertFalse(requiresFailClosedUntimedDispatchRecovery(
-            dispatchIntent.copy(rootState = OperationRootState.QUARANTINED_UNKNOWN)
+            dispatchIntent.copy(rootState = OperationRootState.QUARANTINED_UNKNOWN), 1000L
         ))
     }
 
