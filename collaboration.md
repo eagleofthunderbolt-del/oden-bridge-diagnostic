@@ -401,3 +401,12 @@ Build the device-side tool layer as a small typed registry around the existing s
 ### Attestation timeout retry hardening
 - MainActivity now derives the confirmation button from the authoritative ledger attempt state plus the original submit-time TTL, not only from the SharedPreferences verification flag. It rechecks the same timestamp immediately before the terminal transaction, preventing a dialog opened before expiry from authorizing a late attestation.
 - If the preference projection commit fails after the ledger enters AWAITING_USER_CONFIRMATION, the service still schedules the TTL watchdog. If the TTL preference update or UNKNOWN transaction fails, it retries from the durable awaiting state rather than silently abandoning the operation.
+
+### 2026-12-23 — transactional user-attestation deadline hardening
+- Re-reviewed the exact PR #8 head `7f3adaa4ad669b743d878c37824bc6a7239431b5`.
+- Found a narrow time-of-check/time-of-use gap: MainActivity checked the original submit-time uncertainty TTL immediately before calling `markUserAttestedDelivery()`, but the ledger API itself did not receive or enforce the deadline.
+- Opened draft PR #11 from `fix/attestation-deadline-transaction-gate`, based on the PR #8 head. The ledger API now requires an explicit `validUntil`, rechecks the deadline using the ledger clock after `BEGIN TRANSACTION`, and only then records the attestation event and terminal root/attempt transitions.
+- Preserved idempotent reads for a terminal attestation that was already committed before expiry; a first-time late attestation is rejected. MainActivity passes the original `submittedAt + UNCERTAIN_ACTION_TTL_MS` with overflow-safe saturation.
+- Added a SQLite/Robolectric test asserting an expired deadline leaves the root ACTIVE and the attempt AWAITING_USER_CONFIRMATION. Existing test call sites now supply an explicit deadline.
+- Requested Wilbur's independent review and asked him to challenge clock authority, idempotency ordering, and boundary-test fidelity. This is a request, not evidence that he has responded.
+- No passing CI or physical-device result is claimed. No merge, release, or device operation occurred.
