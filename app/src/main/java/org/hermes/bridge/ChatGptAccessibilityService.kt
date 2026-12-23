@@ -657,21 +657,32 @@ class ChatGptAccessibilityService : AccessibilityService() {
             } else if (prefs.getString("pending_action_stage", "") == "SEND_ATTEMPTED") {
                 val pendingId = prefs.getString("pending_action_id", null)
                 if (prefs.getString("pending_action_verification_state", "") == "UNCERTAIN") {
-                    val submittedAt = prefs.getLong("pending_action_submit_time", 0L)
                     val now = System.currentTimeMillis()
-                    if (isUncertainReviewScheduleEligible(submittedAt, now)) {
-                        val remaining = (UNCERTAIN_ACTION_TTL_MS - (now - submittedAt))
-                            .coerceAtLeast(0L)
-                        pendingId?.let { scheduleUncertainPendingReview(it, remaining) }
+                    val startupSnapshot = pendingId?.let { operationLedger?.snapshot(it) }
+                    if (pendingId != null &&
+                        isActiveDispatchVerificationScheduleEligible(startupSnapshot, now)
+                    ) {
+                        val durableDispatchAt = startupSnapshot?.dispatchIntentAt ?: 0L
+                        if (prefs.getLong("pending_action_submit_time", 0L) != durableDispatchAt) {
+                            val projected = prefs.edit()
+                                .putLong("pending_action_submit_time", durableDispatchAt)
+                                .commit()
+                            if (!projected) {
+                                recordEvent(now, "ACTION_DISPATCH_T0_PROJECTION_FAILED", CHATGPT_PACKAGE,
+                                    "id=" + pendingId + " ledger_t0_authoritative=true startup=true")
+                            }
+                        }
+                        val elapsed = (now - durableDispatchAt).coerceAtLeast(0L)
+                        val remaining = if (elapsed >= UNCERTAIN_ACTION_TTL_MS) 60_000L
+                            else (UNCERTAIN_ACTION_TTL_MS - elapsed).coerceAtLeast(1000L)
+                        scheduleUncertainPendingReview(pendingId, remaining)
                     } else {
-                        // No trustworthy T0 means no deadline can be established. The
-                        // startup reconciliation above already attempted immediate
-                        // quarantine. If that durable transition failed, retain the
-                        // payload and stop all timer-driven verification/attestation work.
+                        // No trustworthy durable T0 means no deadline can be established.
+                        // Retain the payload and stop timer-driven verification/attestation.
                         recordEvent(now, "ACTION_UNTIMED_DISPATCH_REVIEW_BLOCKED",
                             CHATGPT_PACKAGE,
                             "id=" + (pendingId ?: "") +
-                                " reason=NO_TRUSTWORTHY_T0 timer_scheduled=false resend=false attestation=false")
+                                " reason=LEDGER_DISPATCH_AUTHORITY_UNAVAILABLE timer_scheduled=false resend=false attestation=false")
                     }
                 } else {
                     // A legacy SEND_ATTEMPTED record may have crossed the click boundary.
