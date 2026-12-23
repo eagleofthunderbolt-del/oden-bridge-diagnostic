@@ -859,8 +859,7 @@ internal class OperationLedger(
         identityDigest: String,
         generation: Int,
         result: String,
-        now: Long,
-        validUntil: Long = Long.MAX_VALUE
+        now: Long
     ): LedgerTransition {
         val db = try { writableDatabase } catch (_: Exception) {
             return LedgerTransition.STORAGE_ERROR
@@ -870,10 +869,6 @@ internal class OperationLedger(
         val digest = sha256(result)
         return try {
             db.beginTransaction()
-            // Enforce the original submit-time deadline inside the same transaction
-            // that commits the terminal attestation, not only in the UI preflight.
-            val attestedAt = System.currentTimeMillis()
-            if (attestedAt >= validUntil) return LedgerTransition.REJECTED
             if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) return LedgerTransition.REJECTED
             val root = readRoot(db, requestId) ?: return LedgerTransition.REJECTED
             if (root.identityDigest != identityDigest) return LedgerTransition.IDENTITY_CONFLICT
@@ -916,7 +911,8 @@ internal class OperationLedger(
         identityDigest: String,
         generation: Int,
         result: String,
-        now: Long
+        now: Long,
+        validUntil: Long = Long.MAX_VALUE
     ): LedgerTransition {
         val db = try { writableDatabase } catch (_: Exception) {
             return LedgerTransition.STORAGE_ERROR
@@ -926,6 +922,10 @@ internal class OperationLedger(
         val digest = sha256(result)
         return try {
             db.beginTransaction()
+            // Enforce the original submit-time deadline in the same transaction
+            // that records the terminal user attestation.
+            val attestedAt = System.currentTimeMillis()
+            if (attestedAt >= validUntil) return LedgerTransition.REJECTED
             if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) return LedgerTransition.REJECTED
             val root = readRoot(db, requestId) ?: return LedgerTransition.REJECTED
             if (root.identityDigest != identityDigest) return LedgerTransition.IDENTITY_CONFLICT
@@ -965,7 +965,7 @@ internal class OperationLedger(
             if (attemptChanged != 1) return LedgerTransition.REJECTED
             val rootUpdate = ContentValues().apply {
                 put("state", OperationRootState.USER_ATTESTED_DELIVERY.name)
-                put("updated_at", now)
+                put("updated_at", attestedAt)
             }
             val rootChanged = db.update(
                 TABLE_OPERATIONS, rootUpdate,
