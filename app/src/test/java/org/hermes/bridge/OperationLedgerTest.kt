@@ -72,6 +72,7 @@ class OperationLedgerTest {
         assertFalse(ledger.hasActiveDispatchedAttemptWithoutEnvelope())
         stageAndBegin(ledger, dispatch, dispatchResult, 10L)
         assertTrue(ledger.hasActiveDispatchedAttemptWithoutEnvelope())
+        assertFalse(ledger.hasActiveDispatchedAttemptWithoutEnvelope(dispatch.requestId))
 
         val awaiting = identity("orphan-awaiting")
         val awaitingResult = "ODIN_RESULT id=orphan-awaiting"
@@ -83,6 +84,9 @@ class OperationLedgerTest {
             )
         )
         assertTrue(ledger.hasActiveDispatchedAttemptWithoutEnvelope())
+        // A recovered pending envelope for one request must not hide a second
+        // active dispatched root whose payload envelope is missing.
+        assertTrue(ledger.hasActiveDispatchedAttemptWithoutEnvelope(dispatch.requestId))
 
         assertEquals(
             LedgerTransition.APPLIED,
