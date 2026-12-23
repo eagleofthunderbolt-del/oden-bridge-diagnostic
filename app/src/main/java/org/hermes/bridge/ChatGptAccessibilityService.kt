@@ -1366,6 +1366,15 @@ class ChatGptAccessibilityService : AccessibilityService() {
         var submittedAt = prefs.getLong("pending_action_submit_time", 0L)
         val currentAttempt = operationLedger?.snapshot(requestId)
         val now = System.currentTimeMillis()
+        if (currentAttempt == null) {
+            // SharedPreferences cannot authorize verification when the durable
+            // operation snapshot is unavailable. This may mean a missing root or
+            // a transient database read failure; either way, do not infer state.
+            recordEvent(now, "ACTION_VERIFICATION_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + requestId +
+                    " reason=LEDGER_SNAPSHOT_UNAVAILABLE pending_preserved=true timer_scheduled=false resend=false attestation=false")
+            return
+        }
         if (currentAttempt != null &&
             requiresFailClosedUntimedDispatchRecovery(currentAttempt, now)
         ) {
