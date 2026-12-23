@@ -65,6 +65,38 @@ class OperationLedgerTest {
     }
 
     @Test
+    fun activeDispatchedRootsAreDetectedWhenPendingEnvelopeIsMissing() {
+        val ledger = newLedger("ledger_orphaned_dispatch_envelope.db")
+        val dispatch = identity("orphan-dispatch")
+        val dispatchResult = "ODIN_RESULT id=orphan-dispatch"
+        assertFalse(ledger.hasActiveDispatchedAttemptWithoutEnvelope())
+        stageAndBegin(ledger, dispatch, dispatchResult, 10L)
+        assertTrue(ledger.hasActiveDispatchedAttemptWithoutEnvelope())
+
+        val awaiting = identity("orphan-awaiting")
+        val awaitingResult = "ODIN_RESULT id=orphan-awaiting"
+        stageAndBegin(ledger, awaiting, awaitingResult, 20L)
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markAwaitingUserConfirmation(
+                awaiting.requestId, awaiting.digestHex(), 1, awaitingResult, 23L
+            )
+        )
+        assertTrue(ledger.hasActiveDispatchedAttemptWithoutEnvelope())
+
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markUnknown(dispatch.requestId, 1, dispatchResult, 30L)
+        )
+        assertTrue(ledger.hasActiveDispatchedAttemptWithoutEnvelope())
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markUnknown(awaiting.requestId, 1, awaitingResult, 31L)
+        )
+        assertFalse(ledger.hasActiveDispatchedAttemptWithoutEnvelope())
+    }
+
+    @Test
     fun userAttestationIsDistinctTerminalAndAtomicallyBoundToExactAttempt() {
         val ledger = newLedger("ledger_user_attested.db")
         val operation = identity("user-attested-1")
