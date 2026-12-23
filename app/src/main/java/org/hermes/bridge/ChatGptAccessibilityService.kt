@@ -241,6 +241,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 }
             }
         }
+        var untimedDispatchRecovery: Pair<String, String>? = null
         if (legacyPending != null) {
             var snapshot = ledger.snapshot(legacyPending.requestId)
             if (snapshot == null) {
@@ -517,16 +518,32 @@ class ChatGptAccessibilityService : AccessibilityService() {
                                 archive != QuarantineArchiveResult.ALREADY_STORED))
                 }
                 OperationRootState.ACTIVE -> {
-                    if (snapshot.attemptState == SendAttemptState.DISPATCH_INTENT &&
-                        legacyPending.stage != "SEND_ATTEMPTED"
+                    if (snapshot.attemptState == SendAttemptState.DISPATCH_INTENT ||
+                        snapshot.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION
                     ) {
+                        // The immutable SQLite dispatch timestamp is authoritative.
+                        // Never replace it with service-restart time: doing so would
+                        // silently extend the user's attestation window after a crash.
+                        val durableDispatchAt = snapshot.dispatchIntentAt ?: 0L
+                        val awaitingConfirmation =
+                            snapshot.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION
                         val recoveredAt = System.currentTimeMillis()
-                        val recovered = prefs.edit()
+                        val edit = prefs.edit()
                             .putString("pending_action_stage", "SEND_ATTEMPTED")
-                            .putLong("pending_action_submit_time", recoveredAt)
-                            .putString("pending_action_verification_state", "UNCERTAIN")
-                            .commit()
-                        if (!recovered) {
+                            .putString(
+                                "pending_action_verification_state",
+                                if (durableDispatchAt > 0L && awaitingConfirmation)
+                                    "AWAITING_USER_CONFIRMATION" else "UNCERTAIN"
+                            )
+                        if (durableDispatchAt > 0L) {
+                            edit.putLong("pending_action_submit_time", durableDispatchAt)
+                        } else {
+                            // No trustworthy T0 means no attestation deadline can be
+                            // proven. Quarantine immediately after ledger readiness.
+                            edit.remove("pending_action_submit_time")
+                            untimedDispatchRecovery = legacyPending.requestId to legacyPending.toolName
+                        }
+                        if (!edit.commit()) {
                             recordEvent(recoveredAt, "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
                                 "reason=DISPATCH_INTENT_RECONCILIATION_FAILED")
                             ledger.close()
@@ -539,6 +556,17 @@ class ChatGptAccessibilityService : AccessibilityService() {
         }
         operationLedger = ledger
         operationLedgerReady = true
+        untimedDispatchRecovery?.let { (requestId, tool) ->
+            val quarantinedAt = System.currentTimeMillis()
+            quarantineUncertainPendingAction(
+                requestId, tool, "SEND_ATTEMPTED", 0L, quarantinedAt
+            )
+            if (prefs.getString("pending_action_id", null) == requestId) {
+                recordEvent(quarantinedAt, "ACTION_UNTIMED_DISPATCH_QUARANTINE_PENDING",
+                    CHATGPT_PACKAGE,
+                    "id=" + requestId + " archive_pending=true active_payload_retained=true resend=false")
+            }
+        }
         if (!heartbeatSettingReceiverRegistered) {
             val receiverFilter = IntentFilter(ACTION_HEARTBEAT_SETTING_CHANGED).apply {
                 addAction(ACTION_QUARANTINE_ARCHIVE_CHANGED)
