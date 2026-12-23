@@ -1190,7 +1190,7 @@ class OperationLedgerTest {
         val history = listOf(
             "100|legacy-import-1|DEVICE_TIME|SEND_ATTEMPTED|0|90|UNKNOWN_NOT_REPLAYED",
             "101|legacy-import-2|DEVICE_STATUS|SEND_ATTEMPTED|0|91|UNKNOWN_NOT_REPLAYED"
-        ).joinToString("\\n")
+        ).joinToString("\n")
         assertFalse(ledger.bootstrapLegacyState(history, "", null, 200L))
         assertEquals(null, ledger.snapshot("legacy-import-1"))
         ledger.writableDatabase.execSQL("DROP TRIGGER fail_legacy_import")
