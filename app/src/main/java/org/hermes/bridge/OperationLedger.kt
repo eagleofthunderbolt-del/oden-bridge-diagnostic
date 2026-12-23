@@ -76,6 +76,7 @@ internal class OperationLedger(
     private val maxPermanentIdentities: Int = MAX_PERMANENT_IDENTITIES,
     private val maxIdentityBytes: Long = MAX_IDENTITY_BYTES,
     private val maxUnresolvedRoots: Int = MAX_UNRESOLVED_ROOTS,
+    // Keep this in the persisted epoch-millisecond wall-clock domain used by validUntil.
     private val clock: () -> Long = { System.currentTimeMillis() }
 ) : SQLiteOpenHelper(context.applicationContext, databaseName, null, DATABASE_VERSION) {
 
