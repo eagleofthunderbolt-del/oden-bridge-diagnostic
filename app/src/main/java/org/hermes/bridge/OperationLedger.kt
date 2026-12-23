@@ -923,9 +923,9 @@ internal class OperationLedger(
         return try {
             db.beginTransaction()
             // Enforce the original submit-time deadline in the same transaction
-            // that records the terminal user attestation.
+            // that records the terminal user attestation. Idempotent reads of an
+            // already committed attestation remain valid after the deadline.
             val attestedAt = System.currentTimeMillis()
-            if (attestedAt >= validUntil) return LedgerTransition.REJECTED
             if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) return LedgerTransition.REJECTED
             val root = readRoot(db, requestId) ?: return LedgerTransition.REJECTED
             if (root.identityDigest != identityDigest) return LedgerTransition.IDENTITY_CONFLICT
@@ -936,6 +936,9 @@ internal class OperationLedger(
             ) {
                 db.setTransactionSuccessful()
                 return LedgerTransition.ALREADY_APPLIED
+            }
+            if (now <= 0L || now > attestedAt || attestedAt >= validUntil) {
+                return LedgerTransition.REJECTED
             }
             if (root.state != OperationRootState.ACTIVE ||
                 attempt.state != SendAttemptState.AWAITING_USER_CONFIRMATION ||
