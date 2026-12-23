@@ -528,20 +528,22 @@ class ChatGptAccessibilityService : AccessibilityService() {
                         val awaitingConfirmation =
                             snapshot.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION
                         val recoveredAt = System.currentTimeMillis()
+                        val trustedDispatchTime =
+                            !requiresFailClosedUntimedDispatchRecovery(snapshot, recoveredAt)
                         val edit = prefs.edit()
                             .putString("pending_action_stage", "SEND_ATTEMPTED")
                             .putString(
                                 "pending_action_verification_state",
-                                if (durableDispatchAt > 0L && awaitingConfirmation)
+                                if (trustedDispatchTime && awaitingConfirmation)
                                     "AWAITING_USER_CONFIRMATION" else "UNCERTAIN"
                             )
-                        if (durableDispatchAt > 0L) {
+                        if (trustedDispatchTime) {
                             edit.putLong("pending_action_submit_time", durableDispatchAt)
                         } else {
                             // No trustworthy T0 means no attestation deadline can be
                             // proven. Quarantine immediately after ledger readiness.
                             edit.remove("pending_action_submit_time")
-                            if (requiresFailClosedUntimedDispatchRecovery(snapshot)) {
+                            if (requiresFailClosedUntimedDispatchRecovery(snapshot, recoveredAt)) {
                                 untimedDispatchRecovery = legacyPending.requestId to legacyPending.toolName
                             }
                         }
