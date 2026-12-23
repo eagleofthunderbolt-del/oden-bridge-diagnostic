@@ -88,7 +88,8 @@ internal class OperationLedger(
     private val databaseName: String = DATABASE_NAME,
     private val maxPermanentIdentities: Int = MAX_PERMANENT_IDENTITIES,
     private val maxIdentityBytes: Long = MAX_IDENTITY_BYTES,
-    private val maxUnresolvedRoots: Int = MAX_UNRESOLVED_ROOTS
+    private val maxUnresolvedRoots: Int = MAX_UNRESOLVED_ROOTS,
+    private val clock: () -> Long = { System.currentTimeMillis() }
 ) : SQLiteOpenHelper(context.applicationContext, databaseName, null, DATABASE_VERSION) {
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -933,7 +934,7 @@ internal class OperationLedger(
         identityDigest: String,
         generation: Int,
         result: String,
-        now: Long
+        attestationTtlMs: Long
     ): LedgerTransition {
         val db = try { writableDatabase } catch (_: Exception) {
             return LedgerTransition.STORAGE_ERROR
@@ -954,6 +955,23 @@ internal class OperationLedger(
                 db.setTransactionSuccessful()
                 return LedgerTransition.ALREADY_APPLIED
             }
+
+            // The deadline is derived from immutable SQLite dispatch T0, never
+            // from a caller-supplied SharedPreferences timestamp/deadline.
+            // Sample the clock only after BEGIN and keep the first terminal write
+            // plus its event inside this same transaction.
+            val attestedAt = clock()
+            val dispatchIntentAt = attempt.dispatchIntentAt
+            if (dispatchIntentAt <= 0L || dispatchIntentAt > attestedAt ||
+                attestationTtlMs <= 0L
+            ) return LedgerTransition.REJECTED
+            val validUntil = if (attestationTtlMs > Long.MAX_VALUE - dispatchIntentAt) {
+                Long.MAX_VALUE
+            } else {
+                dispatchIntentAt + attestationTtlMs
+            }
+            if (attestedAt >= validUntil) return LedgerTransition.REJECTED
+
             if (root.state != OperationRootState.ACTIVE ||
                 attempt.state != SendAttemptState.AWAITING_USER_CONFIRMATION ||
                 attempt.resultDigest != digest || attempt.resultBytes != bytes
@@ -966,12 +984,12 @@ internal class OperationLedger(
                 put("result_digest", digest)
                 put("result_bytes", bytes)
                 put("accepted", 1)
-                put("created_at", now)
+                put("created_at", attestedAt)
             }
             db.insertOrThrow(TABLE_CALLBACK_EVENTS, null, event)
             val attemptUpdate = ContentValues().apply {
                 put("state", SendAttemptState.USER_ATTESTED_DELIVERY.name)
-                put("updated_at", now)
+                put("updated_at", attestedAt)
             }
             val attemptChanged = db.update(
                 TABLE_ATTEMPTS, attemptUpdate,
@@ -982,7 +1000,7 @@ internal class OperationLedger(
             if (attemptChanged != 1) return LedgerTransition.REJECTED
             val rootUpdate = ContentValues().apply {
                 put("state", OperationRootState.USER_ATTESTED_DELIVERY.name)
-                put("updated_at", now)
+                put("updated_at", attestedAt)
             }
             val rootChanged = db.update(
                 TABLE_OPERATIONS, rootUpdate,
@@ -1280,7 +1298,8 @@ internal class OperationLedger(
     private data class AttemptRow(
         val state: SendAttemptState,
         val resultDigest: String,
-        val resultBytes: Int
+        val resultBytes: Int,
+        val dispatchIntentAt: Long
     )
 
     private fun readRoot(db: SQLiteDatabase, requestId: String): RootRow? =
@@ -1302,7 +1321,7 @@ internal class OperationLedger(
     private fun readAttempt(db: SQLiteDatabase, requestId: String, generation: Int): AttemptRow? =
         db.query(
             TABLE_ATTEMPTS,
-            arrayOf("state", "result_digest", "result_bytes"),
+            arrayOf("state", "result_digest", "result_bytes", "dispatch_intent_at"),
             "request_id=? AND generation=?",
             arrayOf(requestId, generation.toString()),
             null, null, null
@@ -1310,7 +1329,8 @@ internal class OperationLedger(
             if (!cursor.moveToFirst()) null else AttemptRow(
                 state = SendAttemptState.valueOf(cursor.getString(0)),
                 resultDigest = cursor.getString(1),
-                resultBytes = cursor.getInt(2)
+                resultBytes = cursor.getInt(2),
+                dispatchIntentAt = cursor.getLong(3)
             )
         }
 
