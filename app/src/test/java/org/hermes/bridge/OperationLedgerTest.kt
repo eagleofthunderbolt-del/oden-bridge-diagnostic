@@ -245,6 +245,20 @@ class OperationLedgerTest {
             )
         )
 
+        // A non-positive TTL is invalid independently of the durable T0.
+        assertEquals(
+            LedgerTransition.REJECTED,
+            ledger.markUserAttestedDelivery(
+                operation.requestId, operation.digestHex(), 1, result, 0L
+            )
+        )
+        assertEquals(
+            LedgerTransition.REJECTED,
+            ledger.markUserAttestedDelivery(
+                operation.requestId, operation.digestHex(), 1, result, -1L
+            )
+        )
+
         ledger.writableDatabase.execSQL(
             "UPDATE send_attempts SET dispatch_intent_at=0 WHERE request_id=? AND generation=1",
             arrayOf(operation.requestId)
