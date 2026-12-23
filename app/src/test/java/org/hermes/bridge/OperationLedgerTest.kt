@@ -29,11 +29,12 @@ class OperationLedgerTest {
         name: String,
         maxRoots: Int = 4096,
         maxBytes: Long = 1_048_576L,
-        maxUnresolved: Int = 64
+        maxUnresolved: Int = 64,
+        clock: () -> Long = { System.currentTimeMillis() }
     ): OperationLedger {
         databaseNames += name
         context.deleteDatabase(name)
-        return OperationLedger(context, name, maxRoots, maxBytes, maxUnresolved).also {
+        return OperationLedger(context, name, maxRoots, maxBytes, maxUnresolved, clock).also {
             assertTrue(it.bootstrapLegacyState("", "", null, 1_000L))
         }
     }
@@ -91,13 +92,15 @@ class OperationLedgerTest {
         assertEquals(
             LedgerTransition.REJECTED,
             ledger.markUserAttestedDelivery(
-                operation.requestId, operation.digestHex(), 1, result + " changed", 21L
+operation.requestId, operation.digestHex(
+            ), 1, result + " changed", 21L
             )
         )
         assertEquals(
             LedgerTransition.IDENTITY_CONFLICT,
             ledger.markUserAttestedDelivery(
-                operation.requestId, "f".repeat(64), 1, result, 22L
+operation.requestId, "f".repeat(64
+            ), 1, result, 22L
             )
         )
         // Callback phase tokens share the historical event table, so the
@@ -111,13 +114,15 @@ class OperationLedgerTest {
         assertEquals(
             LedgerTransition.APPLIED,
             ledger.markUserAttestedDelivery(
-                operation.requestId, operation.digestHex(), 1, result, 23L
+operation.requestId, operation.digestHex(
+            ), 1, result, 23L
             )
         )
         assertEquals(
             LedgerTransition.ALREADY_APPLIED,
             ledger.markUserAttestedDelivery(
-                operation.requestId, operation.digestHex(), 1, result, 24L
+operation.requestId, operation.digestHex(
+            ), 1, result, 24L
             )
         )
         val terminal = ledger.snapshot(operation.requestId)!!
@@ -138,6 +143,92 @@ class OperationLedgerTest {
     }
 
     @Test
+    fun userAttestationDeadlineUsesImmutableDispatchT0InsideTransaction() {
+        var sampledTime = 1_001L
+        lateinit var beforeLedger: OperationLedger
+        beforeLedger = newLedger(
+            "ledger_attestation_durable_t0_before.db",
+            clock = {
+                assertTrue(beforeLedger.writableDatabase.inTransaction())
+                sampledTime
+            }
+        )
+        val beforeOperation = identity("durable-t0-before")
+        val beforeResult = "ODIN_RESULT id=durable-t0-before"
+        stageAndBegin(beforeLedger, beforeOperation, beforeResult, 100L)
+        assertEquals(
+            LedgerTransition.APPLIED,
+            beforeLedger.markAwaitingUserConfirmation(
+                beforeOperation.requestId, beforeOperation.digestHex(), 1, beforeResult, 103L
+            )
+        )
+        // T0 is 102; a 900ms TTL expires at 1002. A stale caller timestamp
+        // cannot extend the durable deadline.
+        assertEquals(
+            LedgerTransition.APPLIED,
+            beforeLedger.markUserAttestedDelivery(
+                beforeOperation.requestId, beforeOperation.digestHex(), 1,
+                beforeResult, 1_000L, 900L
+            )
+        )
+        sampledTime = 1_003L
+        assertEquals(
+            LedgerTransition.ALREADY_APPLIED,
+            beforeLedger.markUserAttestedDelivery(
+                beforeOperation.requestId, beforeOperation.digestHex(), 1,
+                beforeResult, 1_002L, 900L
+            )
+        )
+
+        var boundaryTime = 1_002L
+        lateinit var boundaryLedger: OperationLedger
+        boundaryLedger = newLedger(
+            "ledger_attestation_durable_t0_boundary.db",
+            clock = {
+                assertTrue(boundaryLedger.writableDatabase.inTransaction())
+                boundaryTime
+            }
+        )
+        val boundaryOperation = identity("durable-t0-boundary")
+        val boundaryResult = "ODIN_RESULT id=durable-t0-boundary"
+        stageAndBegin(boundaryLedger, boundaryOperation, boundaryResult, 100L)
+        assertEquals(
+            LedgerTransition.APPLIED,
+            boundaryLedger.markAwaitingUserConfirmation(
+                boundaryOperation.requestId, boundaryOperation.digestHex(), 1,
+                boundaryResult, 103L
+            )
+        )
+        assertEquals(
+            LedgerTransition.REJECTED,
+            boundaryLedger.markUserAttestedDelivery(
+                boundaryOperation.requestId, boundaryOperation.digestHex(), 1,
+                boundaryResult, 1_001L, 900L
+            )
+        )
+        val unchanged = boundaryLedger.snapshot(boundaryOperation.requestId)!!
+        assertEquals(OperationRootState.ACTIVE, unchanged.rootState)
+        assertEquals(SendAttemptState.AWAITING_USER_CONFIRMATION, unchanged.attemptState)
+        val eventCount = boundaryLedger.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM callback_events WHERE root_request_id=? AND phase=?",
+            arrayOf(boundaryOperation.requestId, "USER_ATTESTED_DELIVERY")
+        ).use { cursor -> cursor.moveToFirst(); cursor.getLong(0) }
+        assertEquals(0L, eventCount)
+        boundaryTime = 1_003L
+        assertEquals(
+            LedgerTransition.REJECTED,
+            boundaryLedger.markUserAttestedDelivery(
+                boundaryOperation.requestId, boundaryOperation.digestHex(), 1,
+                boundaryResult, 1_002L, 900L
+            )
+        )
+        assertEquals(0L, boundaryLedger.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM callback_events WHERE root_request_id=? AND phase=?",
+            arrayOf(boundaryOperation.requestId, "USER_ATTESTED_DELIVERY")
+        ).use { cursor -> cursor.moveToFirst(); cursor.getLong(0) })
+    }
+
+    @Test
     fun updaterPostInstallChildAcceptsExplicitlyUserAttestedParent() {
         val ledger = newLedger("ledger_updater_user_attested_parent.db", maxUnresolved = 1)
         val parent = identity("update-user-parent", "UPDATE_SELF")
@@ -152,7 +243,8 @@ class OperationLedgerTest {
         assertEquals(
             LedgerTransition.APPLIED,
             ledger.markUserAttestedDelivery(
-                parent.requestId, parent.digestHex(), 1, parentResult, 104L
+parent.requestId, parent.digestHex(
+            ), 1, parentResult, 104L
             )
         )
         val child = OperationIdentity(
@@ -183,7 +275,8 @@ class OperationLedgerTest {
         assertEquals(
             LedgerTransition.REJECTED,
             ledger.markUserAttestedDelivery(
-                operation.requestId, operation.digestHex(), 1, result, 34L
+operation.requestId, operation.digestHex(
+            ), 1, result, 34L
             )
         )
         assertEquals(
@@ -1028,7 +1121,8 @@ class OperationLedgerTest {
         assertEquals(
             LedgerTransition.APPLIED,
             ledger.markUserAttestedDelivery(
-                parent.requestId, parent.digestHex(), 1, parentResult, 14L
+parent.requestId, parent.digestHex(
+            ), 1, parentResult, 14L
             )
         )
         val child = OperationIdentity(
