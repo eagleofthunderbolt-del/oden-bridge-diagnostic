@@ -934,7 +934,6 @@ internal class OperationLedger(
         identityDigest: String,
         generation: Int,
         result: String,
-        now: Long,
         attestationTtlMs: Long
     ): LedgerTransition {
         val db = try { writableDatabase } catch (_: Exception) {
@@ -963,8 +962,7 @@ internal class OperationLedger(
             // plus its event inside this same transaction.
             val attestedAt = clock()
             val dispatchIntentAt = attempt.dispatchIntentAt
-            if (now <= 0L || now > attestedAt ||
-                dispatchIntentAt <= 0L || dispatchIntentAt > attestedAt ||
+            if (dispatchIntentAt <= 0L || dispatchIntentAt > attestedAt ||
                 attestationTtlMs <= 0L
             ) return LedgerTransition.REJECTED
             val validUntil = if (attestationTtlMs > Long.MAX_VALUE - dispatchIntentAt) {
