@@ -1367,11 +1367,42 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val currentAttempt = operationLedger?.snapshot(requestId)
         if (currentAttempt?.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION) {
             val now = System.currentTimeMillis()
-            val elapsed = if (submittedAt > 0L) {
-                (now - submittedAt).coerceAtLeast(0L)
-            } else {
-                UNCERTAIN_ACTION_TTL_MS
+            val durableDispatchAt = currentAttempt.dispatchIntentAt ?: 0L
+            if (requiresFailClosedUntimedDispatchRecovery(currentAttempt, now)) {
+                // The ledger timestamp is authoritative. A missing or future T0 cannot
+                // establish an attestation deadline, so quarantine immediately and do
+                // not create a delayed verification loop if either write fails.
+                val markedUncertain = prefs.edit()
+                    .remove("pending_action_submit_time")
+                    .putString("pending_action_verification_state", "UNCERTAIN")
+                    .commit()
+                if (markedUncertain) {
+                    quarantineUncertainPendingAction(
+                        requestId,
+                        prefs.getString("pending_action_tool", "DEVICE_TIME") ?: "DEVICE_TIME",
+                        stage,
+                        0L,
+                        now
+                    )
+                } else {
+                    recordEvent(now, "ACTION_UNTIMED_DISPATCH_REVIEW_BLOCKED",
+                        CHATGPT_PACKAGE,
+                        "id=" + requestId +
+                            " reason=UNCERTAIN_STATE_COMMIT_FAILED timer_scheduled=false resend=false attestation=false")
+                }
+                return
             }
+
+            // SharedPreferences is only a projection. Restore it from the immutable
+            // ledger T0 before calculating the deadline, rather than trusting a stale
+            // or modified preference value.
+            if (submittedAt != durableDispatchAt) {
+                if (!prefs.edit().putLong("pending_action_submit_time", durableDispatchAt).commit()) {
+                    recordEvent(now, "ACTION_DISPATCH_T0_PROJECTION_FAILED", CHATGPT_PACKAGE,
+                        "id=" + requestId + " ledger_t0_authoritative=true")
+                }
+            }
+            val elapsed = (now - durableDispatchAt).coerceAtLeast(0L)
             if (elapsed >= UNCERTAIN_ACTION_TTL_MS) {
                 val markedUncertain = prefs.edit()
                     .putString("pending_action_verification_state", "UNCERTAIN")
@@ -1381,7 +1412,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
                         requestId,
                         prefs.getString("pending_action_tool", "DEVICE_TIME") ?: "DEVICE_TIME",
                         stage,
-                        submittedAt,
+                        durableDispatchAt,
                         now
                     )
                     if (prefs.getString("pending_action_id", null) == requestId &&
