@@ -88,13 +88,13 @@ class OperationLedgerTest {
         assertEquals(
             LedgerTransition.REJECTED,
             ledger.markUserAttestedDelivery(
-                operation.requestId, operation.digestHex(), 1, result + " changed", 21L
+                operation.requestId, operation.digestHex(), 1, result + " changed", 21L, Long.MAX_VALUE
             )
         )
         assertEquals(
             LedgerTransition.IDENTITY_CONFLICT,
             ledger.markUserAttestedDelivery(
-                operation.requestId, "f".repeat(64), 1, result, 22L
+                operation.requestId, "f".repeat(64), 1, result, 22L, Long.MAX_VALUE
             )
         )
         // Callback phase tokens share the historical event table, so the
@@ -108,13 +108,13 @@ class OperationLedgerTest {
         assertEquals(
             LedgerTransition.APPLIED,
             ledger.markUserAttestedDelivery(
-                operation.requestId, operation.digestHex(), 1, result, 23L
+                operation.requestId, operation.digestHex(), 1, result, 23L, Long.MAX_VALUE
             )
         )
         assertEquals(
             LedgerTransition.ALREADY_APPLIED,
             ledger.markUserAttestedDelivery(
-                operation.requestId, operation.digestHex(), 1, result, 24L
+                operation.requestId, operation.digestHex(), 1, result, 24L, Long.MAX_VALUE
             )
         )
         val terminal = ledger.snapshot(operation.requestId)!!
@@ -176,7 +176,7 @@ class OperationLedgerTest {
         assertEquals(
             LedgerTransition.APPLIED,
             ledger.markUserAttestedDelivery(
-                parent.requestId, parent.digestHex(), 1, parentResult, 104L
+                parent.requestId, parent.digestHex(), 1, parentResult, 104L, Long.MAX_VALUE
             )
         )
         val child = OperationIdentity(
@@ -207,7 +207,7 @@ class OperationLedgerTest {
         assertEquals(
             LedgerTransition.REJECTED,
             ledger.markUserAttestedDelivery(
-                operation.requestId, operation.digestHex(), 1, result, 34L
+                operation.requestId, operation.digestHex(), 1, result, 34L, Long.MAX_VALUE
             )
         )
         assertEquals(
@@ -968,7 +968,7 @@ class OperationLedgerTest {
         assertEquals(
             LedgerTransition.APPLIED,
             ledger.markUserAttestedDelivery(
-                parent.requestId, parent.digestHex(), 1, parentResult, 14L
+                parent.requestId, parent.digestHex(), 1, parentResult, 14L, Long.MAX_VALUE
             )
         )
         val child = OperationIdentity(
