@@ -164,7 +164,7 @@ class OperationLedgerTest {
             LedgerTransition.APPLIED,
             beforeLedger.markUserAttestedDelivery(
                 beforeOperation.requestId, beforeOperation.digestHex(), 1,
-                beforeResult, 1_000L, 900L
+                beforeResult, 900L
             )
         )
         val attestedEventTime = beforeLedger.readableDatabase.rawQuery(
@@ -177,7 +177,7 @@ class OperationLedgerTest {
             LedgerTransition.ALREADY_APPLIED,
             beforeLedger.markUserAttestedDelivery(
                 beforeOperation.requestId, beforeOperation.digestHex(), 1,
-                beforeResult, 1_002L, 900L
+                beforeResult, 900L
             )
         )
 
@@ -204,7 +204,7 @@ class OperationLedgerTest {
             LedgerTransition.REJECTED,
             boundaryLedger.markUserAttestedDelivery(
                 boundaryOperation.requestId, boundaryOperation.digestHex(), 1,
-                boundaryResult, 1_001L, 900L
+                boundaryResult, 900L
             )
         )
         val unchanged = boundaryLedger.snapshot(boundaryOperation.requestId)!!
@@ -220,7 +220,7 @@ class OperationLedgerTest {
             LedgerTransition.REJECTED,
             boundaryLedger.markUserAttestedDelivery(
                 boundaryOperation.requestId, boundaryOperation.digestHex(), 1,
-                boundaryResult, 1_002L, 900L
+                boundaryResult, 900L
             )
         )
         assertEquals(0L, boundaryLedger.readableDatabase.rawQuery(
@@ -252,7 +252,7 @@ class OperationLedgerTest {
         assertEquals(
             LedgerTransition.REJECTED,
             ledger.markUserAttestedDelivery(
-                operation.requestId, operation.digestHex(), 1, result, 1_000L, 900L
+                operation.requestId, operation.digestHex(), 1, result, 900L
             )
         )
 
@@ -263,7 +263,7 @@ class OperationLedgerTest {
         assertEquals(
             LedgerTransition.REJECTED,
             ledger.markUserAttestedDelivery(
-                operation.requestId, operation.digestHex(), 1, result, 1_000L, 900L
+                operation.requestId, operation.digestHex(), 1, result, 900L
             )
         )
         val unchanged = ledger.snapshot(operation.requestId)!!
@@ -291,7 +291,7 @@ class OperationLedgerTest {
         assertEquals(
             LedgerTransition.APPLIED,
             ledger.markUserAttestedDelivery(
-                parent.requestId, parent.digestHex(), 1, parentResult, 104L, Long.MAX_VALUE
+                parent.requestId, parent.digestHex(), 1, parentResult, Long.MAX_VALUE
             )
         )
         val child = OperationIdentity(
