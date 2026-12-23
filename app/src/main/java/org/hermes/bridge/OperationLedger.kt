@@ -1211,7 +1211,7 @@ internal class OperationLedger(
      * closed rather than attempt to reconstruct or resend the original bytes.
      */
     @Synchronized
-    fun hasActiveDispatchedAttemptWithoutEnvelope(): Boolean {
+    fun hasActiveDispatchedAttemptWithoutEnvelope(recoveredRequestId: String? = null): Boolean {
         val db = try {
             readableDatabase
         } catch (_: Exception) {
@@ -1230,12 +1230,15 @@ internal class OperationLedger(
                     WHERE a2.request_id=o.request_id
                   )
                   AND a.state IN (?,?)
+                  AND (? IS NULL OR o.request_id != ?)
                 LIMIT 1
                 """.trimIndent(),
                 arrayOf(
                     OperationRootState.ACTIVE.name,
                     SendAttemptState.DISPATCH_INTENT.name,
-                    SendAttemptState.AWAITING_USER_CONFIRMATION.name
+                    SendAttemptState.AWAITING_USER_CONFIRMATION.name,
+                    recoveredRequestId,
+                    recoveredRequestId
                 )
             ).use { cursor -> cursor.moveToFirst() }
         } catch (_: Exception) {
