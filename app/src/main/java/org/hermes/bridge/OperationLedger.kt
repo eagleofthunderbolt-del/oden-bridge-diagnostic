@@ -1205,6 +1205,63 @@ internal class OperationLedger(
         }
     }
 
+    /**
+     * Detect an in-flight dispatch whose payload envelope is no longer available.
+     * The ledger intentionally stores only payload digests, so callers must fail
+     * closed rather than attempt to reconstruct or resend the original bytes.
+     */
+    @Synchronized
+    fun hasActiveDispatchedAttemptWithoutEnvelope(
+        recoveredRequestId: String? = null,
+        recoveredResult: String? = null,
+        recoveredGeneration: Int? = null
+    ): Boolean {
+        // An ID alone is not proof that the SharedPreferences envelope still
+        // represents the latest durable attempt. Exempt only an exact digest/size match.
+        val recoveredDigest = recoveredResult?.let(::sha256)
+        val recoveredBytes = recoveredResult?.toByteArray(Charsets.UTF_8)?.size
+        val db = try {
+            readableDatabase
+        } catch (_: Exception) {
+            return true
+        }
+        return try {
+            if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) return true
+            db.rawQuery(
+                """
+                SELECT 1
+                FROM operations o
+                INNER JOIN send_attempts a ON a.request_id=o.request_id
+                WHERE o.state=?
+                  AND a.generation=(
+                    SELECT MAX(a2.generation) FROM send_attempts a2
+                    WHERE a2.request_id=o.request_id
+                  )
+                  AND a.state IN (?,?)
+                  AND NOT (
+                    o.request_id=?
+                    AND a.generation=?
+                    AND a.result_digest=?
+                    AND a.result_bytes=?
+                  )
+                LIMIT 1
+                """.trimIndent(),
+                arrayOf(
+                    OperationRootState.ACTIVE.name,
+                    SendAttemptState.DISPATCH_INTENT.name,
+                    SendAttemptState.AWAITING_USER_CONFIRMATION.name,
+                    recoveredRequestId ?: "",
+                    recoveredGeneration?.toString() ?: "-1",
+                    recoveredDigest ?: "",
+                    recoveredBytes?.toString() ?: "-1"
+                )
+            ).use { cursor -> cursor.moveToFirst() }
+        } catch (_: Exception) {
+            // A failed safety query must never admit service work.
+            true
+        }
+    }
+
     private fun finishAttempt(
         requestId: String,
         generation: Int,

@@ -222,6 +222,44 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 return
             }
         }
+        // If the active pending envelope vanished but SQLite still records a
+        // dispatched attempt, the original payload bytes cannot be reconstructed
+        // from the ledger's digest-only record. Keep the service closed rather than
+        // silently orphaning the attempt or admitting unrelated send/attestation work.
+        // Older SharedPreferences envelopes predate the persisted generation field.
+        // The ledger migration represents their single legacy attempt as generation 1.
+        // Reconstruct that binding only when the migrated legacy root and exact payload
+        // agree; all non-legacy or mismatched envelopes remain fail-closed.
+        val persistedPendingGeneration = if (legacyPending != null) {
+            prefs.getInt("pending_action_attempt_generation", -1)
+        } else {
+            -1
+        }
+        val recoveredPendingGeneration = when {
+            legacyPending == null -> null
+            persistedPendingGeneration > 0 -> persistedPendingGeneration
+            else -> {
+                val migratedSnapshot = ledger.snapshot(legacyPending.requestId)
+                if (migratedSnapshot?.identityDigest == "LEGACY_UNVERIFIED" &&
+                    migratedSnapshot.attemptGeneration == 1 &&
+                    ledger.matchesSavedResult(legacyPending.requestId, legacyPending.result)
+                ) {
+                    1
+                } else {
+                    null
+                }
+            }
+        }
+        if (ledger.hasActiveDispatchedAttemptWithoutEnvelope(
+            legacyPending?.requestId,
+            legacyPending?.result,
+            recoveredPendingGeneration
+        )) {
+            recordEvent(System.currentTimeMillis(), "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
+                "reason=ACTIVE_DISPATCHED_ROOT_WITHOUT_PENDING_ENVELOPE resend=false verification=false attestation=false")
+            ledger.close()
+            return
+        }
         if (legacyPending != null && legacyPending.stage != "WAITING_NEW_CHAT" &&
             legacyPending.stage != "SEND_ATTEMPTED"
         ) {
