@@ -637,15 +637,10 @@ class MainActivity : Activity() {
             !activeId.isNullOrBlank() && payloadStore.read(activeId) == null
         quarantineButton.text = "Review uncertain results (${archiveCount + if (activeUnknown) 1 else 0})"
         val pendingConfirmationId = prefs.getString("pending_action_id", null)
-        val pendingConfirmationSubmittedAt = prefs.getLong("pending_action_submit_time", 0L)
         val pendingConfirmation = if (
             prefs.getString("pending_action_stage", null) == "SEND_ATTEMPTED" &&
             !pendingConfirmationId.isNullOrBlank() &&
-            !prefs.getString("pending_action_result", null).isNullOrBlank() &&
-            isUserAttestationWithinTtl(
-                pendingConfirmationSubmittedAt, System.currentTimeMillis(),
-                ChatGptAccessibilityService.UNCERTAIN_ACTION_TTL_MS
-            )
+            !prefs.getString("pending_action_result", null).isNullOrBlank()
         ) {
             runCatching {
                 val ledger = OperationLedger(applicationContext)
@@ -653,7 +648,11 @@ class MainActivity : Activity() {
                 val eligible = snapshot?.rootState == OperationRootState.ACTIVE &&
                     snapshot.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION &&
                     snapshot.identityDigest == prefs.getString("pending_action_identity_digest", null) &&
-                    snapshot.attemptGeneration == prefs.getInt("pending_action_attempt_generation", -1)
+                    snapshot.attemptGeneration == prefs.getInt("pending_action_attempt_generation", -1) &&
+                    isUserAttestationWithinTtl(
+                        snapshot.dispatchIntentAt ?: 0L, System.currentTimeMillis(),
+                        ChatGptAccessibilityService.UNCERTAIN_ACTION_TTL_MS
+                    )
                 ledger.close()
                 eligible
             }.getOrDefault(false)
