@@ -92,15 +92,13 @@ class OperationLedgerTest {
         assertEquals(
             LedgerTransition.REJECTED,
             ledger.markUserAttestedDelivery(
-operation.requestId, operation.digestHex(
-            ), 1, result + " changed", 21L
+                operation.requestId, operation.digestHex(), 1, result + " changed", 21L, Long.MAX_VALUE
             )
         )
         assertEquals(
             LedgerTransition.IDENTITY_CONFLICT,
             ledger.markUserAttestedDelivery(
-operation.requestId, "f".repeat(64
-            ), 1, result, 22L
+                operation.requestId, "f".repeat(64), 1, result, 22L, Long.MAX_VALUE
             )
         )
         // Callback phase tokens share the historical event table, so the
@@ -114,15 +112,13 @@ operation.requestId, "f".repeat(64
         assertEquals(
             LedgerTransition.APPLIED,
             ledger.markUserAttestedDelivery(
-operation.requestId, operation.digestHex(
-            ), 1, result, 23L
+                operation.requestId, operation.digestHex(), 1, result, 23L, Long.MAX_VALUE
             )
         )
         assertEquals(
             LedgerTransition.ALREADY_APPLIED,
             ledger.markUserAttestedDelivery(
-operation.requestId, operation.digestHex(
-            ), 1, result, 24L
+                operation.requestId, operation.digestHex(), 1, result, 24L, Long.MAX_VALUE
             )
         )
         val terminal = ledger.snapshot(operation.requestId)!!
@@ -162,8 +158,8 @@ operation.requestId, operation.digestHex(
                 beforeOperation.requestId, beforeOperation.digestHex(), 1, beforeResult, 103L
             )
         )
-        // T0 is 102; a 900ms TTL expires at 1002. A stale caller timestamp
-        // cannot extend the durable deadline.
+        // T0 is 102; a 900ms TTL expires at 1002. Caller timestamps cannot
+        // extend the deadline because the ledger reads T0 from SQLite.
         assertEquals(
             LedgerTransition.APPLIED,
             beforeLedger.markUserAttestedDelivery(
@@ -243,8 +239,7 @@ operation.requestId, operation.digestHex(
         assertEquals(
             LedgerTransition.APPLIED,
             ledger.markUserAttestedDelivery(
-parent.requestId, parent.digestHex(
-            ), 1, parentResult, 104L
+                parent.requestId, parent.digestHex(), 1, parentResult, 104L, Long.MAX_VALUE
             )
         )
         val child = OperationIdentity(
@@ -275,8 +270,7 @@ parent.requestId, parent.digestHex(
         assertEquals(
             LedgerTransition.REJECTED,
             ledger.markUserAttestedDelivery(
-operation.requestId, operation.digestHex(
-            ), 1, result, 34L
+                operation.requestId, operation.digestHex(), 1, result, 34L, Long.MAX_VALUE
             )
         )
         assertEquals(
@@ -1121,8 +1115,7 @@ operation.requestId, operation.digestHex(
         assertEquals(
             LedgerTransition.APPLIED,
             ledger.markUserAttestedDelivery(
-parent.requestId, parent.digestHex(
-            ), 1, parentResult, 14L
+                parent.requestId, parent.digestHex(), 1, parentResult, 14L, Long.MAX_VALUE
             )
         )
         val child = OperationIdentity(
