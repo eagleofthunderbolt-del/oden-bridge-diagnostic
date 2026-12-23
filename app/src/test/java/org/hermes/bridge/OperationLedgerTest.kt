@@ -255,11 +255,12 @@ class OperationLedgerTest {
         assertNotNull(snapshot)
         assertEquals(OperationRootState.QUARANTINED_UNKNOWN, snapshot?.rootState)
         assertEquals(SendAttemptState.UNKNOWN, snapshot?.attemptState)
+        assertEquals(2_002L, snapshot?.dispatchIntentAt)
     }
 
     @Test
-    fun versionOneSqliteLedgerUpgradesNonDestructivelyToVersionThree() {
-        val name = "ledger_v1_to_v3_migration.db"
+    fun versionOneSqliteLedgerUpgradesNonDestructivelyToVersionFour() {
+        val name = "ledger_v1_to_v4_migration.db"
         context.deleteDatabase(name)
         val file = context.getDatabasePath(name)
         file.parentFile?.mkdirs()
@@ -348,17 +349,42 @@ class OperationLedgerTest {
             put("created_at", 100L)
             put("updated_at", 101L)
         })
+        oldDb.insertOrThrow("operations", null, ContentValues().apply {
+            put("request_id", "migration-dispatch-root")
+            put("identity_digest", identityDigest)
+            put("identity_schema", 1)
+            put("origin", "marker")
+            put("operation_type", "MARKER_ACTION")
+            put("tool_name", "DEVICE_TIME")
+            putNull("target_id")
+            putNull("semantic_reference")
+            put("state", OperationRootState.ACTIVE.name)
+            put("result_digest", resultDigest)
+            put("result_bytes", 10)
+            put("identity_bytes", 128)
+            put("created_at", 200L)
+            put("updated_at", 201L)
+        })
+        oldDb.insertOrThrow("send_attempts", null, ContentValues().apply {
+            put("request_id", "migration-dispatch-root")
+            put("generation", 1)
+            put("state", SendAttemptState.DISPATCH_INTENT.name)
+            put("result_digest", resultDigest)
+            put("result_bytes", 10)
+            put("created_at", 200L)
+            put("updated_at", 201L)
+        })
         oldDb.version = 1
         oldDb.close()
 
         val upgraded = OperationLedger(context, name)
         val db = upgraded.writableDatabase
-        assertEquals(3, db.version)
+        assertEquals(4, db.version)
         val schemaVersion = db.query(
             "ledger_meta", arrayOf("meta_value"), "meta_key=?",
             arrayOf("operation_state_schema_version"), null, null, null
         ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-        assertEquals("3", schemaVersion)
+        assertEquals("4", schemaVersion)
         assertEquals(
             OperationRootState.QUARANTINED_UNKNOWN,
             upgraded.snapshot("migration-root")?.rootState
@@ -368,6 +394,9 @@ class OperationLedgerTest {
             upgraded.snapshot("migration-root")?.attemptState
         )
         assertEquals(identityDigest, upgraded.snapshot("migration-root")?.identityDigest)
+        val migratedDispatch = upgraded.snapshot("migration-dispatch-root")
+        assertEquals(SendAttemptState.DISPATCH_INTENT, migratedDispatch?.attemptState)
+        assertEquals(201L, migratedDispatch?.dispatchIntentAt)
         upgraded.close()
     }
 
