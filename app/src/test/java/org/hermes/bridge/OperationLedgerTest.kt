@@ -80,6 +80,9 @@ class OperationLedgerTest {
         val awaiting = ledger.snapshot(operation.requestId)!!
         assertEquals(OperationRootState.ACTIVE, awaiting.rootState)
         assertEquals(SendAttemptState.AWAITING_USER_CONFIRMATION, awaiting.attemptState)
+        // Moving from dispatch intent to confirmation may update updated_at,
+        // but must never rewrite the immutable original dispatch T0.
+        assertEquals(2_002L, awaiting.dispatchIntentAt)
         assertEquals(
             LedgerTransition.REJECTED,
             ledger.markVerified(operation.requestId, 1, result, 20L)
