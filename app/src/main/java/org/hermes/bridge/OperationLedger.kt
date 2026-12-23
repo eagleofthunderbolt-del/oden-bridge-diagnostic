@@ -1211,7 +1211,14 @@ internal class OperationLedger(
      * closed rather than attempt to reconstruct or resend the original bytes.
      */
     @Synchronized
-    fun hasActiveDispatchedAttemptWithoutEnvelope(recoveredRequestId: String? = null): Boolean {
+    fun hasActiveDispatchedAttemptWithoutEnvelope(
+        recoveredRequestId: String? = null,
+        recoveredResult: String? = null
+    ): Boolean {
+        // An ID alone is not proof that the SharedPreferences envelope still
+        // represents the latest durable attempt. Exempt only an exact digest/size match.
+        val recoveredDigest = recoveredResult?.let(::sha256)
+        val recoveredBytes = recoveredResult?.toByteArray(Charsets.UTF_8)?.size
         val db = try {
             readableDatabase
         } catch (_: Exception) {
@@ -1230,15 +1237,20 @@ internal class OperationLedger(
                     WHERE a2.request_id=o.request_id
                   )
                   AND a.state IN (?,?)
-                  AND (? IS NULL OR o.request_id != ?)
+                  AND NOT (
+                    o.request_id=?
+                    AND a.result_digest=?
+                    AND a.result_bytes=?
+                  )
                 LIMIT 1
                 """.trimIndent(),
                 arrayOf(
                     OperationRootState.ACTIVE.name,
                     SendAttemptState.DISPATCH_INTENT.name,
                     SendAttemptState.AWAITING_USER_CONFIRMATION.name,
-                    recoveredRequestId,
-                    recoveredRequestId
+                    recoveredRequestId ?: "",
+                    recoveredDigest ?: "",
+                    recoveredBytes ?: -1
                 )
             ).use { cursor -> cursor.moveToFirst() }
         } catch (_: Exception) {
