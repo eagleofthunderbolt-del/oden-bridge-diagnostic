@@ -882,8 +882,7 @@ internal class OperationLedger(
         identityDigest: String,
         generation: Int,
         result: String,
-        now: Long,
-        attestationTtlMs: Long
+        now: Long
     ): LedgerTransition {
         val db = try { writableDatabase } catch (_: Exception) {
             return LedgerTransition.STORAGE_ERROR
@@ -935,7 +934,8 @@ internal class OperationLedger(
         identityDigest: String,
         generation: Int,
         result: String,
-        now: Long
+        now: Long,
+        attestationTtlMs: Long
     ): LedgerTransition {
         val db = try { writableDatabase } catch (_: Exception) {
             return LedgerTransition.STORAGE_ERROR
