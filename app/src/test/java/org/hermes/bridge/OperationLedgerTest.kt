@@ -451,7 +451,7 @@ class OperationLedgerTest {
         val migratedAwaiting = upgraded.snapshot("migration-awaiting-root")
         assertEquals(SendAttemptState.AWAITING_USER_CONFIRMATION, migratedAwaiting?.attemptState)
         assertEquals(null, migratedAwaiting?.dispatchIntentAt)
-        assertTrue(requiresFailClosedUntimedDispatchRecovery(migratedAwaiting!!))
+        assertTrue(requiresFailClosedUntimedDispatchRecovery(migratedAwaiting!!, 1_000L))
         upgraded.close()
     }
 
