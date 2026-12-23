@@ -1434,11 +1434,12 @@ class ChatGptAccessibilityService : AccessibilityService() {
                     submittedAt = durableDispatchAt
                 } else {
                     recordEvent(now, "ACTION_DISPATCH_T0_PROJECTION_FAILED", CHATGPT_PACKAGE,
-                        "id=" + requestId + " ledger_t0_authoritative=true")
-                    // Do not let a stale/missing preference timestamp drive any
-                    // delayed review scheduling below.
-                    return
+                        "id=" + requestId + " ledger_t0_authoritative=true review_uses_ledger=true")
                 }
+                // SQLite remains authoritative even if the preference projection
+                // cannot be repaired. Keep the local value aligned with durable T0
+                // so this pass can schedule a review without trusting stale prefs.
+                submittedAt = durableDispatchAt
             }
         }
         if (currentAttempt?.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION) {
