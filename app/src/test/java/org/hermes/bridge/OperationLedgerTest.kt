@@ -225,6 +225,53 @@ class OperationLedgerTest {
     }
 
     @Test
+    fun userAttestationRejectsMissingAndFutureDurableDispatchT0() {
+        val ledger = newLedger(
+            "ledger_attestation_invalid_durable_t0.db",
+            clock = { 1_001L }
+        )
+        val operation = identity("invalid-durable-t0")
+        val result = "ODIN_RESULT id=invalid-durable-t0"
+        stageAndBegin(ledger, operation, result, 100L)
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markAwaitingUserConfirmation(
+                operation.requestId, operation.digestHex(), 1, result, 103L
+            )
+        )
+
+        ledger.writableDatabase.execSQL(
+            "UPDATE send_attempts SET dispatch_intent_at=0 WHERE request_id=? AND generation=1",
+            arrayOf(operation.requestId)
+        )
+        assertEquals(
+            LedgerTransition.REJECTED,
+            ledger.markUserAttestedDelivery(
+                operation.requestId, operation.digestHex(), 1, result, 1_000L, 900L
+            )
+        )
+
+        ledger.writableDatabase.execSQL(
+            "UPDATE send_attempts SET dispatch_intent_at=2000 WHERE request_id=? AND generation=1",
+            arrayOf(operation.requestId)
+        )
+        assertEquals(
+            LedgerTransition.REJECTED,
+            ledger.markUserAttestedDelivery(
+                operation.requestId, operation.digestHex(), 1, result, 1_000L, 900L
+            )
+        )
+        val unchanged = ledger.snapshot(operation.requestId)!!
+        assertEquals(OperationRootState.ACTIVE, unchanged.rootState)
+        assertEquals(SendAttemptState.AWAITING_USER_CONFIRMATION, unchanged.attemptState)
+        val eventCount = ledger.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM callback_events WHERE root_request_id=? AND phase=?",
+            arrayOf(operation.requestId, "USER_ATTESTED_DELIVERY")
+        ).use { cursor -> cursor.moveToFirst(); cursor.getLong(0) }
+        assertEquals(0L, eventCount)
+    }
+
+    @Test
     fun updaterPostInstallChildAcceptsExplicitlyUserAttestedParent() {
         val ledger = newLedger("ledger_updater_user_attested_parent.db", maxUnresolved = 1)
         val parent = identity("update-user-parent", "UPDATE_SELF")
