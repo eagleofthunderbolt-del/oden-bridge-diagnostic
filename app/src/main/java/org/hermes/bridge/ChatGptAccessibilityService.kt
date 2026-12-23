@@ -620,13 +620,21 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 val pendingId = prefs.getString("pending_action_id", null)
                 if (prefs.getString("pending_action_verification_state", "") == "UNCERTAIN") {
                     val submittedAt = prefs.getLong("pending_action_submit_time", 0L)
-                    val remaining = if (submittedAt > 0L) {
-                        (UNCERTAIN_ACTION_TTL_MS - (System.currentTimeMillis() - submittedAt))
+                    val now = System.currentTimeMillis()
+                    if (submittedAt > 0L && submittedAt <= now) {
+                        val remaining = (UNCERTAIN_ACTION_TTL_MS - (now - submittedAt))
                             .coerceAtLeast(0L)
+                        pendingId?.let { scheduleUncertainPendingReview(it, remaining) }
                     } else {
-                        60_000L
+                        // No trustworthy T0 means no deadline can be established. The
+                        // startup reconciliation above already attempted immediate
+                        // quarantine. If that durable transition failed, retain the
+                        // payload and stop all timer-driven verification/attestation work.
+                        recordEvent(now, "ACTION_UNTIMED_DISPATCH_REVIEW_BLOCKED",
+                            CHATGPT_PACKAGE,
+                            "id=" + (pendingId ?: "") +
+                                " reason=NO_TRUSTWORTHY_T0 timer_scheduled=false resend=false attestation=false")
                     }
-                    pendingId?.let { scheduleUncertainPendingReview(it, remaining) }
                 } else {
                     // A legacy SEND_ATTEMPTED record may have crossed the click boundary.
                     // Verify it, but never route it back through the send scheduler.
