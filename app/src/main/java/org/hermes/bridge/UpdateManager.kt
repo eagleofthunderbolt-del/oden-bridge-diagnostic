@@ -253,7 +253,7 @@ object UpdateManager {
         }
     }
 
-    private fun stagePostUpdateReport(prefs: android.content.SharedPreferences, message: String) {
+    internal fun stagePostUpdateReport(prefs: android.content.SharedPreferences, message: String) {
         if (prefs.getBoolean("updater_post_update_report_pending", false) ||
             prefs.getBoolean("updater_post_update_report_queued_once", false)) return
         val parentId = prefs.getString("updater_request_id", "odin-update").orEmpty()
