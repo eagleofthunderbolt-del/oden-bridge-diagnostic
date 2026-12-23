@@ -1000,7 +1000,7 @@ internal class OperationLedger(
             if (attemptChanged != 1) return LedgerTransition.REJECTED
             val rootUpdate = ContentValues().apply {
                 put("state", OperationRootState.USER_ATTESTED_DELIVERY.name)
-                put("updated_at", now)
+                put("updated_at", attestedAt)
             }
             val rootChanged = db.update(
                 TABLE_OPERATIONS, rootUpdate,
