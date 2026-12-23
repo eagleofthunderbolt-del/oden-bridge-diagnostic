@@ -2968,10 +2968,18 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 prefs.getString("pending_action_id", null) != id ||
                 prefs.getString("pending_action_stage", "") != "SEND_ATTEMPTED") return@Runnable
             if (prefs.getString("pending_action_verification_state", "") == "UNCERTAIN") {
-                val submittedAt = prefs.getLong("pending_action_submit_time", 0L)
-                val elapsed = if (submittedAt > 0L) System.currentTimeMillis() - submittedAt else 0L
+                val reviewAt = System.currentTimeMillis()
+                val durableSnapshot = operationLedger?.snapshot(id)
+                if (!isActiveDispatchVerificationScheduleEligible(durableSnapshot, reviewAt)) {
+                    recordEvent(reviewAt, "ACTION_UNCERTAIN_REVIEW_BLOCKED", CHATGPT_PACKAGE,
+                        "id=" + id +
+                            " reason=LEDGER_DISPATCH_AUTHORITY_UNAVAILABLE timer_scheduled=false")
+                    return@Runnable
+                }
+                val durableDispatchAt = durableSnapshot?.dispatchIntentAt ?: return@Runnable
+                val elapsed = (reviewAt - durableDispatchAt).coerceAtLeast(0L)
                 val delay = if (elapsed >= UNCERTAIN_ACTION_TTL_MS) 60_000L
-                    else UNCERTAIN_ACTION_TTL_MS - elapsed
+                    else (UNCERTAIN_ACTION_TTL_MS - elapsed).coerceAtLeast(1000L)
                 scheduleUncertainPendingReview(id, delay)
                 return@Runnable
             }
