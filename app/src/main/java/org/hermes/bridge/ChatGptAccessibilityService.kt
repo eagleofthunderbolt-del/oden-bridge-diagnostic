@@ -541,7 +541,9 @@ class ChatGptAccessibilityService : AccessibilityService() {
                             // No trustworthy T0 means no attestation deadline can be
                             // proven. Quarantine immediately after ledger readiness.
                             edit.remove("pending_action_submit_time")
-                            untimedDispatchRecovery = legacyPending.requestId to legacyPending.toolName
+                            if (requiresFailClosedUntimedDispatchRecovery(snapshot)) {
+                                untimedDispatchRecovery = legacyPending.requestId to legacyPending.toolName
+                            }
                         }
                         if (!edit.commit()) {
                             recordEvent(recoveredAt, "OPERATION_LEDGER_BOOTSTRAP_BLOCKED", "",
