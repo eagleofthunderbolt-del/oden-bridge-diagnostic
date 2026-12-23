@@ -621,7 +621,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 if (prefs.getString("pending_action_verification_state", "") == "UNCERTAIN") {
                     val submittedAt = prefs.getLong("pending_action_submit_time", 0L)
                     val now = System.currentTimeMillis()
-                    if (submittedAt > 0L && submittedAt <= now) {
+                    if (isUncertainReviewScheduleEligible(submittedAt, now)) {
                         val remaining = (UNCERTAIN_ACTION_TTL_MS - (now - submittedAt))
                             .coerceAtLeast(0L)
                         pendingId?.let { scheduleUncertainPendingReview(it, remaining) }
