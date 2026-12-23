@@ -75,7 +75,9 @@ internal class OperationLedger(
     private val databaseName: String = DATABASE_NAME,
     private val maxPermanentIdentities: Int = MAX_PERMANENT_IDENTITIES,
     private val maxIdentityBytes: Long = MAX_IDENTITY_BYTES,
-    private val maxUnresolvedRoots: Int = MAX_UNRESOLVED_ROOTS
+    private val maxUnresolvedRoots: Int = MAX_UNRESOLVED_ROOTS,
+    // Keep this in the persisted epoch-millisecond wall-clock domain used by validUntil.
+    private val clock: () -> Long = { System.currentTimeMillis() }
 ) : SQLiteOpenHelper(context.applicationContext, databaseName, null, DATABASE_VERSION) {
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -911,7 +913,8 @@ internal class OperationLedger(
         identityDigest: String,
         generation: Int,
         result: String,
-        now: Long
+        now: Long,
+        validUntil: Long
     ): LedgerTransition {
         val db = try { writableDatabase } catch (_: Exception) {
             return LedgerTransition.STORAGE_ERROR
@@ -921,6 +924,10 @@ internal class OperationLedger(
         val digest = sha256(result)
         return try {
             db.beginTransaction()
+            // Enforce the original submit-time deadline in the same transaction
+            // that records the terminal user attestation. Idempotent reads of an
+            // already committed attestation remain valid after the deadline.
+            val attestedAt = clock()
             if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) return LedgerTransition.REJECTED
             val root = readRoot(db, requestId) ?: return LedgerTransition.REJECTED
             if (root.identityDigest != identityDigest) return LedgerTransition.IDENTITY_CONFLICT
@@ -931,6 +938,9 @@ internal class OperationLedger(
             ) {
                 db.setTransactionSuccessful()
                 return LedgerTransition.ALREADY_APPLIED
+            }
+            if (now <= 0L || now > attestedAt || attestedAt >= validUntil) {
+                return LedgerTransition.REJECTED
             }
             if (root.state != OperationRootState.ACTIVE ||
                 attempt.state != SendAttemptState.AWAITING_USER_CONFIRMATION ||
@@ -944,12 +954,12 @@ internal class OperationLedger(
                 put("result_digest", digest)
                 put("result_bytes", bytes)
                 put("accepted", 1)
-                put("created_at", now)
+                put("created_at", attestedAt)
             }
             db.insertOrThrow(TABLE_CALLBACK_EVENTS, null, event)
             val attemptUpdate = ContentValues().apply {
                 put("state", SendAttemptState.USER_ATTESTED_DELIVERY.name)
-                put("updated_at", now)
+                put("updated_at", attestedAt)
             }
             val attemptChanged = db.update(
                 TABLE_ATTEMPTS, attemptUpdate,
@@ -960,7 +970,7 @@ internal class OperationLedger(
             if (attemptChanged != 1) return LedgerTransition.REJECTED
             val rootUpdate = ContentValues().apply {
                 put("state", OperationRootState.USER_ATTESTED_DELIVERY.name)
-                put("updated_at", now)
+                put("updated_at", attestedAt)
             }
             val rootChanged = db.update(
                 TABLE_OPERATIONS, rootUpdate,

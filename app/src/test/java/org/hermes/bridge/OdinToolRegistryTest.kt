@@ -17,10 +17,18 @@ class OdinToolRegistryTest {
     @Test
     fun parsesAllSupportedActionForms() {
         OdinTool.values().forEach { tool ->
-            val parsed = OdinToolRegistry.parse("ODIN_ACTION: ${tool.name} id=request-42 target=pending_7")
+            val marker = if (tool == OdinTool.CONFIRM_NOT_SENT) {
+                " target=pending_7"
+            } else {
+                ""
+            }
+            val parsed = OdinToolRegistry.parse("ODIN_ACTION: ${tool.name} id=request-42$marker")
             assertEquals(tool, parsed?.tool)
             assertEquals("request-42", parsed?.requestId)
-            assertEquals("pending_7", parsed?.targetId)
+            assertEquals(
+                if (tool == OdinTool.CONFIRM_NOT_SENT) "pending_7" else null,
+                parsed?.targetId
+            )
         }
         assertEquals(OdinTool.DEVICE_TIME,
             OdinToolRegistry.parse("[[ODIN_ACTION: DEVICE_TIME id=time-1]]")?.tool)
