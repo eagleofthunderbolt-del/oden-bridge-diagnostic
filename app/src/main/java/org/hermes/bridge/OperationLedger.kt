@@ -1213,7 +1213,8 @@ internal class OperationLedger(
     @Synchronized
     fun hasActiveDispatchedAttemptWithoutEnvelope(
         recoveredRequestId: String? = null,
-        recoveredResult: String? = null
+        recoveredResult: String? = null,
+        recoveredGeneration: Int? = null
     ): Boolean {
         // An ID alone is not proof that the SharedPreferences envelope still
         // represents the latest durable attempt. Exempt only an exact digest/size match.
@@ -1239,6 +1240,7 @@ internal class OperationLedger(
                   AND a.state IN (?,?)
                   AND NOT (
                     o.request_id=?
+                    AND a.generation=?
                     AND a.result_digest=?
                     AND a.result_bytes=?
                   )
@@ -1249,6 +1251,7 @@ internal class OperationLedger(
                     SendAttemptState.DISPATCH_INTENT.name,
                     SendAttemptState.AWAITING_USER_CONFIRMATION.name,
                     recoveredRequestId ?: "",
+                    recoveredGeneration?.toString() ?: "-1",
                     recoveredDigest ?: "",
                     recoveredBytes?.toString() ?: "-1"
                 )
