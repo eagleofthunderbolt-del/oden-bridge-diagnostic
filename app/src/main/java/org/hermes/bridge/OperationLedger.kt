@@ -71,10 +71,8 @@ internal fun requiresFailClosedUntimedDispatchRecovery(
 ): Boolean {
     val dispatchIntentAt = snapshot.dispatchIntentAt ?: 0L
     return snapshot.rootState == OperationRootState.ACTIVE &&
-        snapshot.attemptState in setOf(
-            SendAttemptState.DISPATCH_INTENT,
-            SendAttemptState.AWAITING_USER_CONFIRMATION
-        ) &&
+        (snapshot.attemptState == SendAttemptState.DISPATCH_INTENT ||
+            snapshot.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION) &&
         (dispatchIntentAt <= 0L || dispatchIntentAt > now)
 }
 
