@@ -65,6 +65,31 @@ class OperationLedgerTest {
     }
 
     @Test
+    fun orphanGuardUsesLatestAttemptGenerationOnly() {
+        val ledger = newLedger("ledger_orphan_latest_generation.db")
+        val operation = identity("orphan-latest-generation")
+        val original = "ODIN_RESULT id=orphan-latest-generation"
+        val continuation = "ODIN_RESULT id=orphan-latest-generation continuation"
+
+        assertEquals(LedgerAdmission.CREATED, ledger.reserveOperation(operation, 10L))
+        assertEquals(LedgerTransition.APPLIED, ledger.stageInitialAttempt(operation, original, 11L))
+        val restaged = ledger.stageContinuationAttempt(
+            operation.requestId, operation.digestHex(), 1, continuation, 12L
+        )
+        assertEquals(LedgerTransition.APPLIED, restaged.first)
+        assertEquals(2, restaged.second)
+
+        // Generation 1 is superseded before dispatch. The current staged
+        // generation is not an orphaned in-flight dispatch.
+        assertFalse(ledger.hasActiveDispatchedAttemptWithoutEnvelope())
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.beginDispatch(operation.requestId, operation.digestHex(), 2, continuation, 13L)
+        )
+        assertTrue(ledger.hasActiveDispatchedAttemptWithoutEnvelope())
+    }
+
+    @Test
     fun activeDispatchedRootsAreDetectedWhenPendingEnvelopeIsMissing() {
         val ledger = newLedger("ledger_orphaned_dispatch_envelope.db")
         val dispatch = identity("orphan-dispatch")
