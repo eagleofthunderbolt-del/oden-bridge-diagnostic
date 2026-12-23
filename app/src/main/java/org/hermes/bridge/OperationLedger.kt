@@ -859,7 +859,8 @@ internal class OperationLedger(
         identityDigest: String,
         generation: Int,
         result: String,
-        now: Long
+        now: Long,
+        validUntil: Long = Long.MAX_VALUE
     ): LedgerTransition {
         val db = try { writableDatabase } catch (_: Exception) {
             return LedgerTransition.STORAGE_ERROR
@@ -869,6 +870,10 @@ internal class OperationLedger(
         val digest = sha256(result)
         return try {
             db.beginTransaction()
+            // Enforce the original submit-time deadline inside the same transaction
+            // that commits the terminal attestation, not only in the UI preflight.
+            val attestedAt = System.currentTimeMillis()
+            if (attestedAt >= validUntil) return LedgerTransition.REJECTED
             if (getMeta(db, META_MIGRATION_STATUS) != MIGRATION_COMPLETE) return LedgerTransition.REJECTED
             val root = readRoot(db, requestId) ?: return LedgerTransition.REJECTED
             if (root.identityDigest != identityDigest) return LedgerTransition.IDENTITY_CONFLICT
@@ -944,12 +949,12 @@ internal class OperationLedger(
                 put("result_digest", digest)
                 put("result_bytes", bytes)
                 put("accepted", 1)
-                put("created_at", now)
+                put("created_at", attestedAt)
             }
             db.insertOrThrow(TABLE_CALLBACK_EVENTS, null, event)
             val attemptUpdate = ContentValues().apply {
                 put("state", SendAttemptState.USER_ATTESTED_DELIVERY.name)
-                put("updated_at", now)
+                put("updated_at", attestedAt)
             }
             val attemptChanged = db.update(
                 TABLE_ATTEMPTS, attemptUpdate,
