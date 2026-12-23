@@ -29,11 +29,12 @@ class OperationLedgerTest {
         name: String,
         maxRoots: Int = 4096,
         maxBytes: Long = 1_048_576L,
-        maxUnresolved: Int = 64
+        maxUnresolved: Int = 64,
+        clock: () -> Long = { System.currentTimeMillis() }
     ): OperationLedger {
         databaseNames += name
         context.deleteDatabase(name)
-        return OperationLedger(context, name, maxRoots, maxBytes, maxUnresolved).also {
+        return OperationLedger(context, name, maxRoots, maxBytes, maxUnresolved, clock).also {
             assertTrue(it.bootstrapLegacyState("", "", null, 1_000L))
         }
     }
@@ -134,6 +135,116 @@ class OperationLedgerTest {
         ))
     }
 
+
+    @Test
+    fun userAttestationDeadlineChecksBeforeAtAndAfterExpiryAndKeepsCommittedRetryIdempotent() {
+        fun preparedLedger(name: String, clock: () -> Long): Pair<OperationLedger, OperationIdentity> {
+            val ledger = newLedger(name, clock = clock)
+            val operation = identity(name)
+            val result = "ODIN_RESULT id=$name"
+            stageAndBegin(ledger, operation, result, 100L)
+            assertEquals(
+                LedgerTransition.APPLIED,
+                ledger.markAwaitingUserConfirmation(
+                    operation.requestId, operation.digestHex(), 1, result, 103L
+                )
+            )
+            return ledger to operation
+        }
+
+        var sampledTime = 999L
+        lateinit var beforeLedger: OperationLedger
+        beforeLedger = newLedger("ledger_attestation_before_deadline.db", clock = {
+            assertTrue(beforeLedger.writableDatabase.inTransaction())
+            sampledTime
+        })
+        val beforeOperation = identity("before-deadline")
+        val beforeResult = "ODIN_RESULT id=before-deadline"
+        stageAndBegin(beforeLedger, beforeOperation, beforeResult, 100L)
+        assertEquals(
+            LedgerTransition.APPLIED,
+            beforeLedger.markAwaitingUserConfirmation(
+                beforeOperation.requestId, beforeOperation.digestHex(), 1, beforeResult, 103L
+            )
+        )
+        assertEquals(
+            LedgerTransition.APPLIED,
+            beforeLedger.markUserAttestedDelivery(
+                beforeOperation.requestId, beforeOperation.digestHex(), 1,
+                beforeResult, 998L, 1_000L
+            )
+        )
+
+        val atLedger = preparedLedger("ledger_attestation_at_deadline.db") { 1_000L }.first
+        val atOperation = identity("at-deadline")
+        // The helper above prepares a separate identity; use the corresponding
+        // ledger fixture directly so the deadline assertion remains isolated.
+        val atResult = "ODIN_RESULT id=at-deadline"
+        stageAndBegin(atLedger, atOperation, atResult, 100L)
+        assertEquals(
+            LedgerTransition.APPLIED,
+            atLedger.markAwaitingUserConfirmation(
+                atOperation.requestId, atOperation.digestHex(), 1, atResult, 103L
+            )
+        )
+        assertEquals(
+            LedgerTransition.REJECTED,
+            atLedger.markUserAttestedDelivery(
+                atOperation.requestId, atOperation.digestHex(), 1,
+                atResult, 999L, 1_000L
+            )
+        )
+
+        val afterLedger = newLedger("ledger_attestation_after_deadline.db", clock = { 1_001L })
+        val afterOperation = identity("after-deadline")
+        val afterResult = "ODIN_RESULT id=after-deadline"
+        stageAndBegin(afterLedger, afterOperation, afterResult, 100L)
+        assertEquals(
+            LedgerTransition.APPLIED,
+            afterLedger.markAwaitingUserConfirmation(
+                afterOperation.requestId, afterOperation.digestHex(), 1, afterResult, 103L
+            )
+        )
+        assertEquals(
+            LedgerTransition.REJECTED,
+            afterLedger.markUserAttestedDelivery(
+                afterOperation.requestId, afterOperation.digestHex(), 1,
+                afterResult, 1_000L, 1_000L
+            )
+        )
+
+        var retryTime = 999L
+        val retryLedger = newLedger("ledger_attestation_retry_after_expiry.db", clock = { retryTime })
+        val retryOperation = identity("retry-after-expiry")
+        val retryResult = "ODIN_RESULT id=retry-after-expiry"
+        stageAndBegin(retryLedger, retryOperation, retryResult, 100L)
+        assertEquals(
+            LedgerTransition.APPLIED,
+            retryLedger.markAwaitingUserConfirmation(
+                retryOperation.requestId, retryOperation.digestHex(), 1, retryResult, 103L
+            )
+        )
+        assertEquals(
+            LedgerTransition.APPLIED,
+            retryLedger.markUserAttestedDelivery(
+                retryOperation.requestId, retryOperation.digestHex(), 1,
+                retryResult, 998L, 1_000L
+            )
+        )
+        retryTime = 1_001L
+        assertEquals(
+            LedgerTransition.ALREADY_APPLIED,
+            retryLedger.markUserAttestedDelivery(
+                retryOperation.requestId, retryOperation.digestHex(), 1,
+                retryResult, 1_000L, 1_000L
+            )
+        )
+        val eventCount = retryLedger.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM callback_events WHERE root_request_id=? AND phase=?",
+            arrayOf(retryOperation.requestId, "USER_ATTESTED_DELIVERY")
+        ).use { cursor -> cursor.moveToFirst(); cursor.getLong(0) }
+        assertEquals(1L, eventCount)
+    }
 
     @Test
     fun userAttestationDeadlineIsEnforcedInsideLedgerTransaction() {
