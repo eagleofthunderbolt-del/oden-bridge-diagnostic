@@ -912,7 +912,7 @@ internal class OperationLedger(
         generation: Int,
         result: String,
         now: Long,
-        validUntil: Long = Long.MAX_VALUE
+        validUntil: Long
     ): LedgerTransition {
         val db = try { writableDatabase } catch (_: Exception) {
             return LedgerTransition.STORAGE_ERROR
