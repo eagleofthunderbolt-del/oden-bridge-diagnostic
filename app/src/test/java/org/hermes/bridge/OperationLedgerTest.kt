@@ -397,6 +397,31 @@ class OperationLedgerTest {
             put("created_at", 200L)
             put("updated_at", 201L)
         })
+        oldDb.insertOrThrow("operations", null, ContentValues().apply {
+            put("request_id", "migration-awaiting-root")
+            put("identity_digest", identityDigest)
+            put("identity_schema", 1)
+            put("origin", "marker")
+            put("operation_type", "MARKER_ACTION")
+            put("tool_name", "DEVICE_TIME")
+            putNull("target_id")
+            putNull("semantic_reference")
+            put("state", OperationRootState.ACTIVE.name)
+            put("result_digest", resultDigest)
+            put("result_bytes", 10)
+            put("identity_bytes", 128)
+            put("created_at", 300L)
+            put("updated_at", 301L)
+        })
+        oldDb.insertOrThrow("send_attempts", null, ContentValues().apply {
+            put("request_id", "migration-awaiting-root")
+            put("generation", 1)
+            put("state", SendAttemptState.AWAITING_USER_CONFIRMATION.name)
+            put("result_digest", resultDigest)
+            put("result_bytes", 10)
+            put("created_at", 300L)
+            put("updated_at", 301L)
+        })
         oldDb.version = 1
         oldDb.close()
 
@@ -420,6 +445,10 @@ class OperationLedgerTest {
         val migratedDispatch = upgraded.snapshot("migration-dispatch-root")
         assertEquals(SendAttemptState.DISPATCH_INTENT, migratedDispatch?.attemptState)
         assertEquals(201L, migratedDispatch?.dispatchIntentAt)
+        val migratedAwaiting = upgraded.snapshot("migration-awaiting-root")
+        assertEquals(SendAttemptState.AWAITING_USER_CONFIRMATION, migratedAwaiting?.attemptState)
+        assertEquals(null, migratedAwaiting?.dispatchIntentAt)
+        assertTrue(requiresFailClosedUntimedDispatchRecovery(migratedAwaiting!!))
         upgraded.close()
     }
 
