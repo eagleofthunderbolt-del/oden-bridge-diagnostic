@@ -1401,6 +1401,14 @@ class ChatGptAccessibilityService : AccessibilityService() {
             }
             return
         }
+        if (!isActiveDispatchVerificationScheduleEligible(currentAttempt, now)) {
+            // The timer may have been admitted before a concurrent terminal or
+            // pre-dispatch transition. Revalidate durable state at execution time.
+            recordEvent(now, "ACTION_VERIFICATION_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + requestId +
+                    " reason=LEDGER_NOT_ACTIVE_DISPATCHED pending_preserved=true timer_scheduled=false resend=false attestation=false")
+            return
+        }
         if (currentAttempt != null &&
             (currentAttempt.attemptState == SendAttemptState.DISPATCH_INTENT ||
                 currentAttempt.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION) &&
