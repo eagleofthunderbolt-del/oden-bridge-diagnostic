@@ -967,17 +967,21 @@ class ChatGptAccessibilityService : AccessibilityService() {
             !ledger.matchesSavedResult(requestId, result)
         ) return false
         val generation = snapshot.attemptGeneration ?: return false
+        val transitionAt = System.currentTimeMillis()
+        if (!isActiveDispatchVerificationScheduleEligible(snapshot, transitionAt)) return false
+        val dispatchIntentAt = snapshot.dispatchIntentAt ?: return false
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (prefs.getString("pending_action_identity_digest", null) != snapshot.identityDigest ||
             prefs.getInt("pending_action_attempt_generation", -1) != generation
         ) return false
         val transition = ledger.markAwaitingUserConfirmation(
-            requestId, snapshot.identityDigest, generation, result, System.currentTimeMillis()
+            requestId, snapshot.identityDigest, generation, result, transitionAt
         )
         if (transition != LedgerTransition.APPLIED &&
             transition != LedgerTransition.ALREADY_APPLIED
         ) return false
         val projectionSaved = prefs.edit()
+            .putLong("pending_action_submit_time", dispatchIntentAt)
             .putString("pending_action_verification_state", "AWAITING_USER_CONFIRMATION")
             .commit()
         val awaitingAt = System.currentTimeMillis()
@@ -985,8 +989,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             CHATGPT_PACKAGE, "id=" + requestId +
                 " exact_result_visible=true composer_empty=true destination_attestation_required=true" +
                 " preference_projection_saved=" + projectionSaved)
-        val submittedAt = prefs.getLong("pending_action_submit_time", 0L)
-        val elapsed = if (submittedAt > 0L) (awaitingAt - submittedAt).coerceAtLeast(0L) else 0L
+        val elapsed = (awaitingAt - dispatchIntentAt).coerceAtLeast(0L)
         if (!projectionSaved) {
             recordEvent(awaitingAt, "ACTION_USER_ATTESTATION_PROJECTION_FAILED", CHATGPT_PACKAGE,
                 "id=" + requestId + " ledger_state_authoritative=true pending_preserved=true")
