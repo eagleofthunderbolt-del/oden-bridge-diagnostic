@@ -43,6 +43,12 @@ internal fun isUserAttestationWithinTtl(
 ): Boolean = submittedAt > 0L && ttlMs > 0L && now >= submittedAt &&
     now - submittedAt < ttlMs
 
+/** A timer must never be based on a missing or future-dated dispatch timestamp. */
+internal fun isUncertainReviewScheduleEligible(
+    submittedAt: Long,
+    now: Long
+): Boolean = submittedAt > 0L && submittedAt <= now
+
 /**
  * A prepared context result may reconcile only against the exact source generation
  * or its single staged successor. Any dispatch/terminal state is irreversible.
