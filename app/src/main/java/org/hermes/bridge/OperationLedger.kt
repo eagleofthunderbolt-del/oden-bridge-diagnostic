@@ -77,6 +77,23 @@ internal fun requiresFailClosedUntimedDispatchRecovery(
 }
 
 /**
+ * Timer-driven verification is allowed only while the durable ledger proves an
+ * active dispatched attempt with a trustworthy, non-future dispatch timestamp.
+ * A null snapshot is never replaced by the mutable preference projection.
+ */
+internal fun isActiveDispatchVerificationScheduleEligible(
+    snapshot: OperationLedgerSnapshot?,
+    now: Long
+): Boolean {
+    if (snapshot == null || snapshot.rootState != OperationRootState.ACTIVE) return false
+    if (snapshot.attemptState != SendAttemptState.DISPATCH_INTENT &&
+        snapshot.attemptState != SendAttemptState.AWAITING_USER_CONFIRMATION
+    ) return false
+    val dispatchIntentAt = snapshot.dispatchIntentAt ?: return false
+    return dispatchIntentAt > 0L && dispatchIntentAt <= now
+}
+
+/**
  * Durable identity and dispatch ledger for the shared pending/send pipeline.
  *
  * The database stores digests and bounded metadata, never the raw result payload.
