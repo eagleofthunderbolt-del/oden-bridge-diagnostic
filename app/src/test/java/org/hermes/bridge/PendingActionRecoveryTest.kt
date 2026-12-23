@@ -27,6 +27,15 @@ class PendingActionRecoveryTest {
     }
 
     @Test
+    fun uncertainReviewTimerRequiresPositiveNonFutureDispatchTimestamp() {
+        assertTrue(isUncertainReviewScheduleEligible(1_000L, 1_000L))
+        assertTrue(isUncertainReviewScheduleEligible(1_000L, 1_001L))
+        assertFalse(isUncertainReviewScheduleEligible(0L, 1_001L))
+        assertFalse(isUncertainReviewScheduleEligible(-1L, 1_001L))
+        assertFalse(isUncertainReviewScheduleEligible(1_002L, 1_001L))
+    }
+
+    @Test
     fun userAttestationExpiresAtOriginalDispatchDeadline() {
         assertTrue(isUserAttestationWithinTtl(1_000L, 1_500L, 1_000L))
         assertFalse(isUserAttestationWithinTtl(1_000L, 2_000L, 1_000L))
