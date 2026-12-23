@@ -986,12 +986,12 @@ internal class OperationLedger(
                 put("result_digest", digest)
                 put("result_bytes", bytes)
                 put("accepted", 1)
-                put("created_at", now)
+                put("created_at", attestedAt)
             }
             db.insertOrThrow(TABLE_CALLBACK_EVENTS, null, event)
             val attemptUpdate = ContentValues().apply {
                 put("state", SendAttemptState.USER_ATTESTED_DELIVERY.name)
-                put("updated_at", now)
+                put("updated_at", attestedAt)
             }
             val attemptChanged = db.update(
                 TABLE_ATTEMPTS, attemptUpdate,
