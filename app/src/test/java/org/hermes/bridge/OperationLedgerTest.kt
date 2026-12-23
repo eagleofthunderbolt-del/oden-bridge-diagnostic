@@ -138,20 +138,6 @@ class OperationLedgerTest {
 
     @Test
     fun userAttestationDeadlineChecksBeforeAtAndAfterExpiryAndKeepsCommittedRetryIdempotent() {
-        fun preparedLedger(name: String, clock: () -> Long): Pair<OperationLedger, OperationIdentity> {
-            val ledger = newLedger(name, clock = clock)
-            val operation = identity(name)
-            val result = "ODIN_RESULT id=$name"
-            stageAndBegin(ledger, operation, result, 100L)
-            assertEquals(
-                LedgerTransition.APPLIED,
-                ledger.markAwaitingUserConfirmation(
-                    operation.requestId, operation.digestHex(), 1, result, 103L
-                )
-            )
-            return ledger to operation
-        }
-
         var sampledTime = 999L
         lateinit var beforeLedger: OperationLedger
         beforeLedger = newLedger("ledger_attestation_before_deadline.db", clock = {
@@ -175,10 +161,8 @@ class OperationLedgerTest {
             )
         )
 
-        val atLedger = preparedLedger("ledger_attestation_at_deadline.db") { 1_000L }.first
+        val atLedger = newLedger("ledger_attestation_at_deadline.db", clock = { 1_000L })
         val atOperation = identity("at-deadline")
-        // The helper above prepares a separate identity; use the corresponding
-        // ledger fixture directly so the deadline assertion remains isolated.
         val atResult = "ODIN_RESULT id=at-deadline"
         stageAndBegin(atLedger, atOperation, atResult, 100L)
         assertEquals(
