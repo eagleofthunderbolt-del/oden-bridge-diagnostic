@@ -285,7 +285,16 @@ class MainActivity : Activity() {
                     latestLedger.matchesSavedResult(requestId, result)
                 val transition = if (stillValid) {
                     latestLedger.markUserAttestedDelivery(
-                        requestId, identityDigest, generation, result, System.currentTimeMillis()
+                        requestId,
+                        identityDigest,
+                        generation,
+                        result,
+                        System.currentTimeMillis(),
+                        if (submittedAt > Long.MAX_VALUE - ChatGptAccessibilityService.UNCERTAIN_ACTION_TTL_MS) {
+                            Long.MAX_VALUE
+                        } else {
+                            submittedAt + ChatGptAccessibilityService.UNCERTAIN_ACTION_TTL_MS
+                        }
                     )
                 } else {
                     LedgerTransition.REJECTED
