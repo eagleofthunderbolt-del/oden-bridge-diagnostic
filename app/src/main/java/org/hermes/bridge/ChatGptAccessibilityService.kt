@@ -1363,45 +1363,55 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val requestId = prefs.getString("pending_action_id", null) ?: return
         val result = prefs.getString("pending_action_result", null) ?: return
         val stage = prefs.getString("pending_action_stage", "") ?: ""
-        val submittedAt = prefs.getLong("pending_action_submit_time", 0L)
+        var submittedAt = prefs.getLong("pending_action_submit_time", 0L)
         val currentAttempt = operationLedger?.snapshot(requestId)
-        if (currentAttempt?.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION) {
-            val now = System.currentTimeMillis()
-            val durableDispatchAt = currentAttempt.dispatchIntentAt ?: 0L
-            if (requiresFailClosedUntimedDispatchRecovery(currentAttempt, now)) {
-                // The ledger timestamp is authoritative. A missing or future T0 cannot
-                // establish an attestation deadline, so quarantine immediately and do
-                // not create a delayed verification loop if either write fails.
-                val markedUncertain = prefs.edit()
-                    .remove("pending_action_submit_time")
-                    .putString("pending_action_verification_state", "UNCERTAIN")
-                    .commit()
-                if (markedUncertain) {
-                    quarantineUncertainPendingAction(
-                        requestId,
-                        prefs.getString("pending_action_tool", "DEVICE_TIME") ?: "DEVICE_TIME",
-                        stage,
-                        0L,
-                        now
-                    )
-                } else {
-                    recordEvent(now, "ACTION_UNTIMED_DISPATCH_REVIEW_BLOCKED",
-                        CHATGPT_PACKAGE,
-                        "id=" + requestId +
-                            " reason=UNCERTAIN_STATE_COMMIT_FAILED timer_scheduled=false resend=false attestation=false")
-                }
-                return
+        val now = System.currentTimeMillis()
+        if (currentAttempt != null &&
+            requiresFailClosedUntimedDispatchRecovery(currentAttempt, now)
+        ) {
+            // Apply the untimed-dispatch rule to both durable dispatched states.
+            // DISPATCH_INTENT must not fall through to the legacy preference-timed
+            // review loop while awaiting the confirmation transition.
+            val markedUncertain = prefs.edit()
+                .remove("pending_action_submit_time")
+                .putString("pending_action_verification_state", "UNCERTAIN")
+                .commit()
+            if (markedUncertain) {
+                quarantineUncertainPendingAction(
+                    requestId,
+                    prefs.getString("pending_action_tool", "DEVICE_TIME") ?: "DEVICE_TIME",
+                    stage,
+                    0L,
+                    now
+                )
+            } else {
+                recordEvent(now, "ACTION_UNTIMED_DISPATCH_REVIEW_BLOCKED",
+                    CHATGPT_PACKAGE,
+                    "id=" + requestId +
+                        " reason=UNCERTAIN_STATE_COMMIT_FAILED timer_scheduled=false resend=false attestation=false")
             }
-
-            // SharedPreferences is only a projection. Restore it from the immutable
-            // ledger T0 before calculating the deadline, rather than trusting a stale
-            // or modified preference value.
+            return
+        }
+        if (currentAttempt != null &&
+            (currentAttempt.attemptState == SendAttemptState.DISPATCH_INTENT ||
+                currentAttempt.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION) &&
+            currentAttempt.dispatchIntentAt != null && currentAttempt.dispatchIntentAt > 0L
+        ) {
+            val durableDispatchAt = currentAttempt.dispatchIntentAt
             if (submittedAt != durableDispatchAt) {
-                if (!prefs.edit().putLong("pending_action_submit_time", durableDispatchAt).commit()) {
+                if (prefs.edit().putLong("pending_action_submit_time", durableDispatchAt).commit()) {
+                    submittedAt = durableDispatchAt
+                } else {
                     recordEvent(now, "ACTION_DISPATCH_T0_PROJECTION_FAILED", CHATGPT_PACKAGE,
                         "id=" + requestId + " ledger_t0_authoritative=true")
+                    // Do not let a stale/missing preference timestamp drive any
+                    // delayed review scheduling below.
+                    return
                 }
             }
+        }
+        if (currentAttempt?.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION) {
+            val durableDispatchAt = currentAttempt.dispatchIntentAt ?: 0L
             val elapsed = (now - durableDispatchAt).coerceAtLeast(0L)
             if (elapsed >= UNCERTAIN_ACTION_TTL_MS) {
                 val markedUncertain = prefs.edit()
