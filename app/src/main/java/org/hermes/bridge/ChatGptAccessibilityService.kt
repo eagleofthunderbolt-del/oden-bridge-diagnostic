@@ -2925,8 +2925,16 @@ class ChatGptAccessibilityService : AccessibilityService() {
     private fun schedulePendingVerification(id: String, delayMs: Long) {
         if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val scheduledAt = System.currentTimeMillis()
+        val snapshot = operationLedger?.snapshot(id)
+        if (!isActiveDispatchVerificationScheduleEligible(snapshot, scheduledAt)) {
+            recordEvent(scheduledAt, "ACTION_SEND_VERIFY_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + id +
+                    " reason=LEDGER_DISPATCH_AUTHORITY_UNAVAILABLE timer_scheduled=false")
+            return
+        }
         val awaitingInLedger =
-            operationLedger?.snapshot(id)?.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION
+            snapshot?.attemptState == SendAttemptState.AWAITING_USER_CONFIRMATION
         if (prefs.getString("pending_action_id", null) != id ||
             prefs.getString("pending_action_stage", "") != "SEND_ATTEMPTED" ||
             (prefs.getString("pending_action_verification_state", "") == "UNCERTAIN" &&
@@ -2979,6 +2987,16 @@ class ChatGptAccessibilityService : AccessibilityService() {
     private fun scheduleUncertainPendingReview(id: String, delayMs: Long) {
         if (!operationLedgerReady) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val scheduledAt = System.currentTimeMillis()
+        if (!isActiveDispatchVerificationScheduleEligible(
+                operationLedger?.snapshot(id), scheduledAt
+            )
+        ) {
+            recordEvent(scheduledAt, "ACTION_UNCERTAIN_REVIEW_BLOCKED", CHATGPT_PACKAGE,
+                "id=" + id +
+                    " reason=LEDGER_DISPATCH_AUTHORITY_UNAVAILABLE timer_scheduled=false")
+            return
+        }
         if (prefs.getString("pending_action_id", null) != id ||
             prefs.getString("pending_action_stage", "") != "SEND_ATTEMPTED" ||
             prefs.getString("pending_action_verification_state", "") != "UNCERTAIN"
