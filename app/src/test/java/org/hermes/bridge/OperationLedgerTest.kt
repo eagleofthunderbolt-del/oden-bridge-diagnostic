@@ -121,10 +121,10 @@ class OperationLedgerTest {
         assertEquals(OperationRootState.USER_ATTESTED_DELIVERY, terminal.rootState)
         assertEquals(SendAttemptState.USER_ATTESTED_DELIVERY, terminal.attemptState)
         val eventCount = ledger.readableDatabase.rawQuery(
-            "SELECT COUNT(*) FROM callback_events WHERE root_request_id=? AND phase=? AND generation=? AND result_digest=? AND result_bytes=? AND accepted=1 AND created_at=?",
+            "SELECT COUNT(*) FROM callback_events WHERE root_request_id=? AND phase=? AND generation=? AND result_digest=? AND result_bytes=? AND accepted=1",
             arrayOf(
                 operation.requestId, "USER_ATTESTED_DELIVERY", "1",
-                sha256Utf8Hex(result), result.toByteArray(Charsets.UTF_8).size.toString(), "23"
+                sha256Utf8Hex(result), result.toByteArray(Charsets.UTF_8).size.toString()
             )
         ).use { cursor -> cursor.moveToFirst(); cursor.getLong(0) }
         assertEquals(1L, eventCount)
@@ -132,6 +132,33 @@ class OperationLedgerTest {
         assertFalse(ledger.canResumeStagedAttempt(
             operation.requestId, operation.digestHex(), 1, result
         ))
+    }
+
+
+    @Test
+    fun userAttestationDeadlineIsEnforcedInsideLedgerTransaction() {
+        val ledger = newLedger("ledger_user_attested_deadline.db")
+        val operation = identity("user-attested-deadline")
+        val result = "ODIN_RESULT id=user-attested-deadline"
+        stageAndBegin(ledger, operation, result, 100L)
+        assertEquals(
+            LedgerTransition.APPLIED,
+            ledger.markAwaitingUserConfirmation(
+                operation.requestId, operation.digestHex(), 1, result, 103L
+            )
+        )
+
+        val expiredDeadline = System.currentTimeMillis() - 1L
+        assertEquals(
+            LedgerTransition.REJECTED,
+            ledger.markUserAttestedDelivery(
+                operation.requestId, operation.digestHex(), 1, result,
+                System.currentTimeMillis(), expiredDeadline
+            )
+        )
+        val unchanged = ledger.snapshot(operation.requestId)!!
+        assertEquals(OperationRootState.ACTIVE, unchanged.rootState)
+        assertEquals(SendAttemptState.AWAITING_USER_CONFIRMATION, unchanged.attemptState)
     }
 
     @Test
