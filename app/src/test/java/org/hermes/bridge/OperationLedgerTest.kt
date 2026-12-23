@@ -951,7 +951,7 @@ class OperationLedgerTest {
                 "WAITING_NEW_CHAT",
                 original
             ),
-            100L, Long.MAX_VALUE
+            100L
         ))
         val before = ledger.snapshot("legacy-context")!!
         assertEquals(OperationRootState.RESERVED, before.rootState)
@@ -1269,7 +1269,7 @@ class OperationLedgerTest {
             LegacyPendingOperation(
                 "legacy-handoff", "DEVICE_TIME", "WAITING_NEW_CHAT", original
             ),
-            100L, Long.MAX_VALUE
+            100L
         ))
         assertEquals(
             SendAttemptState.AUTHORIZED_NOT_STAGED,
